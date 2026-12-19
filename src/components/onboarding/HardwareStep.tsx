@@ -224,23 +224,17 @@ function Stat({
   label,
   value,
   className = "",
-  mono = false,
 }: {
   label: string;
   value: string;
   className?: string;
-  mono?: boolean;
 }) {
   return (
     <div className={`bg-raised p-4 ${className}`}>
       <dt className="text-xs font-medium text-slate-500">
         {label}
       </dt>
-      <dd
-        className={`mt-1 break-words text-sm font-medium text-slate-900 ${
-          mono ? "font-mono text-[13px]" : ""
-        }`}
-      >
+      <dd className="mt-1 break-words text-sm font-medium text-slate-900">
         {value}
       </dd>
     </div>

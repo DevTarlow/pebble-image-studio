@@ -207,7 +207,7 @@ function FolderCard({
         </button>
       </div>
       <p
-        className={`mt-4 break-all font-mono text-xs leading-5 ${
+        className={`mt-4 break-all text-xs leading-5 ${
           path === null ? "text-slate-500" : "text-slate-700"
         }`}
       >

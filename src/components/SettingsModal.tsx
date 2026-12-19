@@ -231,7 +231,7 @@ function PathRow({ label, value }: { label: string; value: string }) {
       <dt className="text-xs font-semibold text-slate-400">
         {label}
       </dt>
-      <dd className="mt-1 break-all rounded-xl border border-slate-200/70 bg-white/55 px-2.5 py-2 font-mono text-xs leading-4 text-slate-600">
+      <dd className="mt-1 break-all rounded-xl border border-slate-200/70 bg-white/55 px-2.5 py-2 text-xs leading-4 text-slate-600">
         {value}
       </dd>
     </div>
@@ -463,7 +463,7 @@ function AdvancedSettingsForm({
                     markDirty();
                   }}
                   placeholder="http://127.0.0.1:7860"
-                  className="h-10 min-w-0 flex-1 rounded-2xl border border-slate-300/80 bg-white px-3 font-mono text-xs text-slate-800 placeholder:text-slate-400 focus:border-amber-500/70 focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
+                  className="h-10 min-w-0 flex-1 rounded-2xl border border-slate-300/80 bg-white px-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-amber-500/70 focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
                 />
                 <button
                   type="button"
@@ -674,7 +674,7 @@ export function SettingsModal({
                 <p className="font-medium text-slate-700">
                   Older model files no longer used by Pebble:
                 </p>
-                <ul className="mt-1.5 space-y-1 font-mono text-xs">
+                <ul className="mt-1.5 space-y-1 text-xs">
                   {modelPlan.legacyFiles.map((name) => (
                     <li key={name} className="break-all">
                       {name}
