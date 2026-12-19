@@ -42,6 +42,15 @@ pub enum TurboQuant {
     Q6K,
 }
 
+impl TurboQuant {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Q4K => "Q4_K",
+            Self::Q6K => "Q6_K",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TierPolicy {

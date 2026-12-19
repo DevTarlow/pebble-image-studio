@@ -65,6 +65,7 @@ pub struct WorkspaceManager {
 
 struct ManagerInner {
     settings_path: PathBuf,
+    default_models_dir: PathBuf,
     state: Mutex<ManagerState>,
 }
 
@@ -72,6 +73,8 @@ struct ManagerState {
     restored: bool,
     workspace: Option<WorkspaceInfo>,
     notice: Option<String>,
+    models_path: Option<String>,
+    onboarding_complete: bool,
 }
 
 impl ManagerState {
@@ -80,6 +83,8 @@ impl ManagerState {
             restored: false,
             workspace: None,
             notice: None,
+            models_path: None,
+            onboarding_complete: false,
         }
     }
 }
@@ -89,6 +94,10 @@ impl ManagerState {
 struct Settings {
     #[serde(default)]
     workspace_path: Option<String>,
+    #[serde(default)]
+    models_path: Option<String>,
+    #[serde(default)]
+    onboarding_completed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -102,6 +111,8 @@ pub struct WorkspaceInfo {
 pub struct WorkspaceSnapshot {
     pub workspace: Option<WorkspaceInfo>,
     pub notice: Option<String>,
+    pub models_path: String,
+    pub onboarding_completed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -350,10 +361,11 @@ impl From<WorkspaceError> for CommandError {
 }
 
 impl WorkspaceManager {
-    pub fn new(settings_path: PathBuf) -> Self {
+    pub fn new(settings_path: PathBuf, default_models_dir: PathBuf) -> Self {
         Self {
             inner: Arc::new(ManagerInner {
                 settings_path,
+                default_models_dir,
                 state: Mutex::new(ManagerState::new()),
             }),
         }
@@ -362,21 +374,26 @@ impl WorkspaceManager {
     pub fn snapshot(&self) -> Result<WorkspaceSnapshot, WorkspaceError> {
         let mut state = self.lock()?;
         self.ensure_restored(&mut state);
-        Ok(snapshot_of(&state))
+        Ok(snapshot_of(&state, &self.inner.default_models_dir))
     }
 
     pub fn open_workspace(&self, path_text: &str) -> Result<WorkspaceSnapshot, WorkspaceError> {
         let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
         let path = validate_workspace_folder(path_text)?;
         activate_workspace(&path, true)?;
 
         let workspace = WorkspaceInfo {
             path: path_text.to_string(),
         };
-        let saved = self.save_settings(path_text).is_ok();
+        let mut settings = self.read_settings().unwrap_or_default();
+        settings.workspace_path = Some(path_text.to_string());
+        let saved = self.write_settings(&settings).is_ok();
 
         state.workspace = Some(workspace);
         state.restored = true;
+        state.models_path = settings.models_path;
+        state.onboarding_complete = settings.onboarding_completed;
         state.notice = if saved {
             None
         } else {
@@ -387,7 +404,42 @@ impl WorkspaceManager {
             )
         };
 
-        Ok(snapshot_of(&state))
+        Ok(snapshot_of(&state, &self.inner.default_models_dir))
+    }
+
+    pub fn models_directory(&self) -> Result<PathBuf, WorkspaceError> {
+        let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
+        Ok(resolved_models_dir(&state, &self.inner.default_models_dir))
+    }
+
+    pub fn set_models_folder(&self, path_text: &str) -> Result<WorkspaceSnapshot, WorkspaceError> {
+        let path = validate_models_folder(path_text)?;
+        let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
+
+        let mut settings = self.read_settings()?;
+        settings.models_path = Some(path.to_string_lossy().into_owned());
+        self.write_settings(&settings)?;
+
+        state.models_path = settings.models_path;
+        state.onboarding_complete = settings.onboarding_completed;
+        Ok(snapshot_of(&state, &self.inner.default_models_dir))
+    }
+
+    pub fn complete_onboarding(&self) -> Result<WorkspaceSnapshot, WorkspaceError> {
+        let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
+        if state.workspace.is_none() {
+            return Err(WorkspaceError::NoWorkspace);
+        }
+
+        let mut settings = self.read_settings()?;
+        settings.onboarding_completed = true;
+        self.write_settings(&settings)?;
+
+        state.onboarding_complete = true;
+        Ok(snapshot_of(&state, &self.inner.default_models_dir))
     }
 
     pub fn list_bins(&self) -> Result<Vec<Bin>, WorkspaceError> {
@@ -636,16 +688,36 @@ impl WorkspaceManager {
         }
         state.restored = true;
 
-        match self.restore_workspace() {
-            Ok(Some(workspace)) => {
-                state.workspace = Some(workspace);
-                state.notice = None;
-            }
-            Ok(None) => {
+        let settings = match self.read_settings() {
+            Ok(settings) => settings,
+            Err(_) => {
                 state.workspace = None;
+                state.models_path = None;
+                state.onboarding_complete = false;
+                state.notice = Some(
+                    "We couldn't read your saved studio settings. Choose your folders again."
+                        .to_string(),
+                );
+                return;
+            }
+        };
+
+        state.models_path = settings.models_path.clone();
+        state.onboarding_complete = settings.onboarding_completed;
+
+        let Some(path_text) = settings.workspace_path else {
+            return;
+        };
+
+        let restored =
+            validate_workspace_folder(&path_text).and_then(|path| activate_workspace(&path, false));
+        match restored {
+            Ok(()) => {
+                state.workspace = Some(WorkspaceInfo { path: path_text });
                 state.notice = None;
             }
-            Err(failure) => {
+            Err(error) => {
+                let failure = CommandError::from(error);
                 state.workspace = None;
                 state.notice = Some(format!(
                     "We couldn't reopen your saved workspace. {}",
@@ -653,17 +725,6 @@ impl WorkspaceManager {
                 ));
             }
         }
-    }
-
-    fn restore_workspace(&self) -> Result<Option<WorkspaceInfo>, CommandError> {
-        let settings = self.read_settings().map_err(CommandError::from)?;
-        let Some(path_text) = settings.workspace_path else {
-            return Ok(None);
-        };
-
-        let path = validate_workspace_folder(&path_text).map_err(CommandError::from)?;
-        activate_workspace(&path, false).map_err(CommandError::from)?;
-        Ok(Some(WorkspaceInfo { path: path_text }))
     }
 
     fn read_settings(&self) -> Result<Settings, WorkspaceError> {
@@ -676,12 +737,9 @@ impl WorkspaceManager {
         }
     }
 
-    fn save_settings(&self, workspace_path: &str) -> Result<(), WorkspaceError> {
-        let settings = Settings {
-            workspace_path: Some(workspace_path.to_string()),
-        };
+    fn write_settings(&self, settings: &Settings) -> Result<(), WorkspaceError> {
         let bytes =
-            serde_json::to_vec_pretty(&settings).map_err(|_| WorkspaceError::SettingsUnreadable)?;
+            serde_json::to_vec_pretty(settings).map_err(|_| WorkspaceError::SettingsUnreadable)?;
         let Some(parent) = self.inner.settings_path.parent() else {
             return Err(WorkspaceError::SettingsUnreadable);
         };
@@ -715,11 +773,22 @@ impl WorkspaceManager {
     }
 }
 
-fn snapshot_of(state: &ManagerState) -> WorkspaceSnapshot {
+fn snapshot_of(state: &ManagerState, default_models_dir: &Path) -> WorkspaceSnapshot {
+    let models_path = resolved_models_dir(state, default_models_dir);
     WorkspaceSnapshot {
         workspace: state.workspace.clone(),
         notice: state.notice.clone(),
+        models_path: models_path.to_string_lossy().into_owned(),
+        onboarding_completed: state.onboarding_complete,
     }
+}
+
+fn resolved_models_dir(state: &ManagerState, default_models_dir: &Path) -> PathBuf {
+    state
+        .models_path
+        .as_ref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default_models_dir.to_path_buf())
 }
 
 fn validate_workspace_folder(path_text: &str) -> Result<PathBuf, WorkspaceError> {
@@ -731,6 +800,25 @@ fn validate_workspace_folder(path_text: &str) -> Result<PathBuf, WorkspaceError>
     match fs::metadata(&path) {
         Ok(metadata) if metadata.is_dir() => Ok(path),
         _ => Err(WorkspaceError::WorkspaceFolderUnavailable),
+    }
+}
+
+fn validate_models_folder(path_text: &str) -> Result<PathBuf, WorkspaceError> {
+    let path = PathBuf::from(path_text);
+    if path_text.is_empty() || !path.is_absolute() {
+        return Err(WorkspaceError::InvalidInput(
+            "Choose an absolute path for the models folder.".to_string(),
+        ));
+    }
+
+    match fs::metadata(&path) {
+        Ok(metadata) if metadata.is_dir() => Ok(path),
+        Ok(_) => Err(WorkspaceError::InvalidInput(
+            "The models path must be a folder.".to_string(),
+        )),
+        Err(_) => Err(WorkspaceError::InvalidInput(
+            "The models folder no longer exists.".to_string(),
+        )),
     }
 }
 
@@ -1083,6 +1171,7 @@ mod tests {
         _temporary: TempDir,
         root: PathBuf,
         settings_path: PathBuf,
+        default_models_dir: PathBuf,
         manager: WorkspaceManager,
     }
 
@@ -1092,7 +1181,8 @@ mod tests {
             let root = temporary.path().join("workspace");
             fs::create_dir_all(&root).expect("create workspace");
             let settings_path = temporary.path().join("config").join("settings.json");
-            let manager = WorkspaceManager::new(settings_path.clone());
+            let default_models_dir = temporary.path().join("appdata").join("models");
+            let manager = WorkspaceManager::new(settings_path.clone(), default_models_dir.clone());
             let snapshot = manager
                 .open_workspace(root.to_str().expect("UTF-8 workspace path"))
                 .expect("open workspace");
@@ -1102,6 +1192,7 @@ mod tests {
                 _temporary: temporary,
                 root,
                 settings_path,
+                default_models_dir,
                 manager,
             }
         }
@@ -1173,7 +1264,10 @@ mod tests {
             .pragma_update(None, "user_version", 2)
             .expect("set newer schema version");
 
-        let manager = WorkspaceManager::new(temporary.path().join("settings.json"));
+        let manager = WorkspaceManager::new(
+            temporary.path().join("settings.json"),
+            temporary.path().join("models"),
+        );
         let error = manager
             .open_workspace(root.to_str().expect("UTF-8 workspace path"))
             .expect_err("newer schema must be rejected");
@@ -1190,7 +1284,10 @@ mod tests {
     #[test]
     fn rejects_invalid_workspace_folders() {
         let temporary = tempfile::tempdir().expect("temporary directory");
-        let manager = WorkspaceManager::new(temporary.path().join("settings.json"));
+        let manager = WorkspaceManager::new(
+            temporary.path().join("settings.json"),
+            temporary.path().join("models"),
+        );
 
         assert!(matches!(
             manager.open_workspace("relative/folder"),
@@ -1211,7 +1308,10 @@ mod tests {
         let bin = fixture.manager.create_bin("Favorites").expect("create bin");
         drop(fixture.manager);
 
-        let restored = WorkspaceManager::new(fixture.settings_path.clone());
+        let restored = WorkspaceManager::new(
+            fixture.settings_path.clone(),
+            fixture.default_models_dir.clone(),
+        );
         let snapshot = restored.snapshot().expect("restore workspace");
 
         assert_eq!(snapshot.workspace.expect("workspace").path, root_text);
@@ -1227,7 +1327,10 @@ mod tests {
         drop(fixture.manager);
         fs::remove_file(fixture.root.join(STUDIO_DB_FILENAME)).expect("remove database");
 
-        let restored = WorkspaceManager::new(fixture.settings_path.clone());
+        let restored = WorkspaceManager::new(
+            fixture.settings_path.clone(),
+            fixture.default_models_dir.clone(),
+        );
         let snapshot = restored.snapshot().expect("snapshot");
 
         assert_eq!(snapshot.workspace, None);
@@ -1696,7 +1799,10 @@ mod tests {
     #[test]
     fn commands_report_no_workspace_before_a_folder_is_selected() {
         let temporary = tempfile::tempdir().expect("temporary directory");
-        let manager = WorkspaceManager::new(temporary.path().join("settings.json"));
+        let manager = WorkspaceManager::new(
+            temporary.path().join("settings.json"),
+            temporary.path().join("models"),
+        );
 
         let snapshot = manager.snapshot().expect("snapshot without workspace");
         assert_eq!(snapshot.workspace, None);
@@ -1744,5 +1850,85 @@ mod tests {
         assert!(matches!(error, WorkspaceError::InvalidInput(_)));
         assert!(outside.is_file(), "the outside file must remain untouched");
         assert!(fixture.manager.get_generation(id).is_ok());
+    }
+
+    #[test]
+    fn defaults_to_the_app_data_models_folder_and_incomplete_onboarding() {
+        let fixture = Fixture::new();
+        let snapshot = fixture.manager.snapshot().expect("snapshot");
+
+        assert_eq!(
+            PathBuf::from(&snapshot.models_path),
+            fixture.default_models_dir
+        );
+        assert!(!snapshot.onboarding_completed);
+    }
+
+    #[test]
+    fn models_folder_and_onboarding_completion_are_persisted() {
+        let fixture = Fixture::new();
+        let custom_models = fixture._temporary.path().join("custom-models");
+        fs::create_dir_all(&custom_models).expect("create custom models folder");
+
+        let updated = fixture
+            .manager
+            .set_models_folder(custom_models.to_str().expect("UTF-8 path"))
+            .expect("set models folder");
+        assert_eq!(PathBuf::from(&updated.models_path), custom_models);
+        assert!(!updated.onboarding_completed);
+
+        let completed = fixture
+            .manager
+            .complete_onboarding()
+            .expect("complete onboarding");
+        assert!(completed.onboarding_completed);
+
+        let restored = WorkspaceManager::new(
+            fixture.settings_path.clone(),
+            fixture.default_models_dir.clone(),
+        );
+        let restored_snapshot = restored.snapshot().expect("restore snapshot");
+        assert_eq!(PathBuf::from(restored_snapshot.models_path), custom_models);
+        assert!(restored_snapshot.onboarding_completed);
+        assert_eq!(
+            restored_snapshot.workspace.expect("workspace").path,
+            fixture.root_text()
+        );
+        assert!(fixture
+            .manager
+            .list_bins()
+            .expect("workspace is still usable after settings changes")
+            .is_empty());
+    }
+
+    #[test]
+    fn onboarding_cannot_complete_without_a_workspace() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let manager = WorkspaceManager::new(
+            temporary.path().join("settings.json"),
+            temporary.path().join("models"),
+        );
+
+        assert!(matches!(
+            manager.complete_onboarding(),
+            Err(WorkspaceError::NoWorkspace)
+        ));
+    }
+
+    #[test]
+    fn models_folder_must_be_an_existing_directory() {
+        let fixture = Fixture::new();
+        let missing = fixture._temporary.path().join("missing-models");
+
+        assert!(matches!(
+            fixture
+                .manager
+                .set_models_folder(missing.to_str().expect("UTF-8 path")),
+            Err(WorkspaceError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            fixture.manager.set_models_folder("relative/models"),
+            Err(WorkspaceError::InvalidInput(_))
+        ));
     }
 }

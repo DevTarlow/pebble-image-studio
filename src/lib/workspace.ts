@@ -7,6 +7,8 @@ export interface WorkspaceInfo {
 export interface WorkspaceSnapshot {
   workspace: WorkspaceInfo | null;
   notice: string | null;
+  modelsPath: string;
+  onboardingCompleted: boolean;
 }
 
 export interface Bin {
@@ -77,6 +79,14 @@ export async function getWorkspace(): Promise<WorkspaceSnapshot> {
 
 export async function openWorkspace(path: string): Promise<WorkspaceSnapshot> {
   return invoke<WorkspaceSnapshot>("open_workspace", { path });
+}
+
+export async function setModelsFolder(path: string): Promise<WorkspaceSnapshot> {
+  return invoke<WorkspaceSnapshot>("set_models_folder", { path });
+}
+
+export async function completeOnboarding(): Promise<WorkspaceSnapshot> {
+  return invoke<WorkspaceSnapshot>("complete_onboarding");
 }
 
 export async function listBins(): Promise<Bin[]> {
