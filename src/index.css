@@ -76,6 +76,11 @@
 }
 
 @layer utilities {
+  .gallery-card {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 360px;
+  }
+
   .checkerboard {
     background-color: #eef1f4;
     background-image:

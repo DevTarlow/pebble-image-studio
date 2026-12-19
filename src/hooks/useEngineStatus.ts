@@ -15,6 +15,8 @@ export function useEngineStatus() {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<CommandFailure | null>(null);
   const mounted = useRef(true);
+  const statusRef = useRef<EngineStatus | null>(null);
+  statusRef.current = status;
 
   const refresh = useCallback(async () => {
     try {
@@ -32,13 +34,39 @@ export function useEngineStatus() {
 
   useEffect(() => {
     mounted.current = true;
-    void refresh();
-    const interval = window.setInterval(() => {
-      void refresh();
-    }, 4000);
+    let stopped = false;
+    let timer: number | undefined;
+
+    async function poll() {
+      if (stopped) {
+        return;
+      }
+      if (!document.hidden) {
+        await refresh();
+      }
+      if (stopped) {
+        return;
+      }
+      const sleeping =
+        statusRef.current === null || statusRef.current.running !== true;
+      timer = window.setTimeout(poll, sleeping ? 30000 : 4000);
+    }
+
+    function onVisibilityChange() {
+      if (!document.hidden) {
+        void refresh();
+      }
+    }
+
+    void poll();
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
+      stopped = true;
       mounted.current = false;
-      window.clearInterval(interval);
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+      }
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [refresh]);
 

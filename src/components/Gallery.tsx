@@ -8,6 +8,7 @@ import { InlineError } from "./InlineError";
 
 const MASONRY_GAP = 12;
 const MASONRY_ROW = 1;
+const GALLERY_PAGE_SIZE = 60;
 
 function columnCountForWidth(width: number): number {
   if (width >= 1024) {
@@ -80,7 +81,7 @@ function GalleryCard({
 
   return (
     <article
-      className="group relative"
+      className="group relative gallery-card"
       style={{ gridRowEnd: `span ${rowSpan}` }}
     >
       <div className="relative overflow-hidden rounded-2xl border border-white/70 bg-white/60 shadow-[0_12px_35px_-24px_rgba(62,51,38,0.5)]">
@@ -175,6 +176,11 @@ export function Gallery({
   const gridRef = useRef<HTMLDivElement>(null);
   const [columnCount, setColumnCount] = useState(2);
   const [columnWidth, setColumnWidth] = useState(0);
+  const [visibleCount, setVisibleCount] = useState(GALLERY_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleCount(GALLERY_PAGE_SIZE);
+  }, [activeBinName]);
 
   useLayoutEffect(() => {
     const element = gridRef.current;
@@ -276,7 +282,7 @@ export function Gallery({
           gridAutoRows: `${MASONRY_ROW}px`,
         }}
       >
-        {generations.map((generation) => (
+        {generations.slice(0, visibleCount).map((generation) => (
           <GalleryCard
             key={generation.id}
             generation={generation}
@@ -292,6 +298,20 @@ export function Gallery({
           />
         ))}
       </div>
+      {visibleCount < generations.length && (
+        <div className="mt-5 flex justify-center">
+          <button
+            type="button"
+            onClick={() =>
+              setVisibleCount((current) => current + GALLERY_PAGE_SIZE)
+            }
+            className="rounded-full border border-slate-300 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+          >
+            Show {Math.min(GALLERY_PAGE_SIZE, generations.length - visibleCount)}{" "}
+            more of {generations.length}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
