@@ -38,7 +38,7 @@ It wraps a bundled `stable-diffusion.cpp` (`sd-server` CUDA) sidecar tuned for *
    - Never delete old model files automatically when the supported pack changes. Tell users which files are no longer used and leave the cleanup decision to them.
 
 5. **Progressive Disclosure UI**
-   - Keep the main window clean and single-screen: Header (New Bucket / View Buckets + VRAM/Free VRAM pill + Settings) → Masonry Gallery → Docked Bottom Prompt Bar.
+   - Keep the main window clean and single-screen: Header (New Bucket / View Buckets + VRAM/Free VRAM pill + Settings) → Masonry Gallery → Docked Bottom Prompt Bar (collapses to a single chat button; expands on click and while a generation runs).
    - One model, no tier picker, no quantization picker, no Fast/High Quality toggle, and no 6/8 GB messaging.
    - Keep **Brush/Mask Edit** in a focused modal canvas and **`+ LoRA`** in a collapsible drawer.
    - Hidden **Advanced** controls are limited to the manual VRAM cap and a bring-your-own local `sd-server` endpoint. Reveal the tab by clicking the version number five times in Settings. Do not turn the main screen into Automatic1111.

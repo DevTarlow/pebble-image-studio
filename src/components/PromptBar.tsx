@@ -22,6 +22,7 @@ const IMAGE_FILTER = {
   extensions: ["png", "jpg", "jpeg", "webp"],
 };
 const LORA_FILTER = { name: "LoRA", extensions: ["safetensors"] };
+const PROMPT_BAR_STORAGE_KEY = "pebble:promptbar-open";
 
 function ReferenceChip({
   path,
@@ -123,9 +124,33 @@ export function PromptBar({
   const [loraError, setLoraError] = useState<string | null>(null);
   const [pickerError, setPickerError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [open, setOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(PROMPT_BAR_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
   const loraContainer = useRef<HTMLDivElement>(null);
 
   const generating = generationState.status === "generating";
+
+  useEffect(() => {
+    // Stay expanded while a generation runs (the Stop button lives here)
+    // and when one fails, so the error is visible.
+    if (generationState.status !== "idle") {
+      setOpen(true);
+    }
+  }, [generationState.status]);
+
+  function setOpenPreference(next: boolean) {
+    setOpen(next);
+    try {
+      window.localStorage.setItem(PROMPT_BAR_STORAGE_KEY, next ? "1" : "0");
+    } catch {
+      // Storage can be unavailable; the in-memory state still applies.
+    }
+  }
   const atCap = references.length >= maxReferences;
 
   const addReferencesRef = useRef(onAddReferences);
@@ -184,6 +209,7 @@ export function PromptBar({
             isSupportedImagePath(path),
           );
           if (images.length > 0) {
+            setOpen(true);
             addReferencesRef.current(images);
           }
         }
@@ -259,10 +285,49 @@ export function PromptBar({
   const generateDisabled = generating || !canGenerate;
   const generateLabel = generating ? "Generating…" : "Generate";
 
+  if (!open) {
+    const attachmentCount = references.length + loras.length;
+    return (
+      <footer className="relative z-20 shrink-0 px-3 pb-4 pt-1 sm:px-5">
+        <div className="mx-auto flex w-full max-w-6xl justify-start">
+          <button
+            type="button"
+            onClick={() => setOpenPreference(true)}
+            aria-expanded={false}
+            aria-controls="prompt-bar-panel"
+            aria-label="Open prompt bar"
+            title="Write a prompt"
+            className="relative flex size-12 items-center justify-center rounded-full border border-slate-300/80 bg-white/80 text-slate-700 shadow-[0_10px_30px_-12px_rgba(62,51,38,0.5)] backdrop-blur transition-colors hover:border-amber-500 hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              className="size-5"
+            >
+              <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              <path d="M8 9h.01M12 9h.01M16 9h.01" />
+            </svg>
+            {attachmentCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full bg-amber-600 text-[10px] font-semibold text-white">
+                {attachmentCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </footer>
+    );
+  }
+
   return (
     <footer className="relative z-20 shrink-0 border-t border-slate-200/70 bg-gradient-to-t from-prompt-from via-prompt-via to-canvas px-3 pb-4 pt-3 sm:px-5 sm:pb-5">
       <div className="mx-auto w-full max-w-6xl">
         <div
+          id="prompt-bar-panel"
           className={`relative rounded-[28px] border bg-raised/95 p-3 shadow-[0_18px_50px_-28px_rgba(74,58,38,0.55)] backdrop-blur sm:p-4 ${
             dragActive
               ? "border-amber-500 ring-2 ring-amber-400/40"
@@ -354,6 +419,29 @@ export function PromptBar({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setOpenPreference(false)}
+                disabled={generating}
+                aria-expanded={true}
+                aria-controls="prompt-bar-panel"
+                aria-label="Collapse prompt bar"
+                title="Collapse prompt bar"
+                className="flex size-9 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                  className="size-4"
+                >
+                  <path d="M6 9l6 6 6-6" />
+                </svg>
+              </button>
               <select
                 aria-label="Aspect ratio"
                 value={aspectRatio}

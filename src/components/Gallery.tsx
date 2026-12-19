@@ -630,8 +630,8 @@ export function Gallery({
               : "This bucket is still empty."}
           </h2>
           <p className="mt-3 max-w-md text-sm leading-6 text-slate-600">
-            Write a prompt below and press Generate. Your PNGs will land here,
-            ready to reuse, reference, or brush-edit.
+            Click the chat bubble below to write a prompt, then press Generate.
+            Your PNGs will land here, ready to reuse, reference, or brush-edit.
           </p>
         </div>
       </div>
