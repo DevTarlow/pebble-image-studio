@@ -13,7 +13,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use error::CommandError;
-use generation::{GenerateImageInput, GenerationGate, GenerationProgressEvent};
+use generation::{ActiveJob, GenerateImageInput, GenerationGate, GenerationProgressEvent};
 use hardware::HardwareReport;
 use models::{ModelDownloadEvent, ModelDownloadGate, ModelPlan, ModelsError};
 use sidecar::{EngineStatus, SidecarManager, IDLE_TIMEOUT};
@@ -377,16 +377,28 @@ async fn generate_image(
     workspace: State<'_, WorkspaceManager>,
     sidecar: State<'_, SidecarManager>,
     gate: State<'_, GenerationGate>,
+    active_job: State<'_, ActiveJob>,
 ) -> Result<Generation, CommandError> {
     let workspace = workspace.inner().clone();
     let sidecar = sidecar.inner().clone();
     let gate = gate.inner().clone();
+    let active_job = active_job.inner().clone();
     let event_app = app.clone();
     let progress = move |event: GenerationProgressEvent| {
         let _ = event_app.emit("generation-progress", event);
     };
 
-    generation::generate(input, &workspace, &sidecar, &gate, progress)
+    generation::generate(input, &workspace, &sidecar, &gate, &active_job, progress)
+        .await
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+async fn cancel_generation(
+    active_job: State<'_, ActiveJob>,
+) -> Result<bool, CommandError> {
+    let tracker = active_job.inner().clone();
+    generation::cancel_active(&tracker)
         .await
         .map_err(CommandError::from)
 }
@@ -547,6 +559,7 @@ pub fn run() {
             );
             app.manage(sidecar.clone());
             app.manage(GenerationGate::default());
+            app.manage(ActiveJob::default());
 
             tauri::async_runtime::spawn(async move {
                 loop {
@@ -579,6 +592,7 @@ pub fn run() {
             download_models,
             complete_onboarding,
             generate_image,
+            cancel_generation,
             unload_model,
             get_engine_status,
             allow_media_files,

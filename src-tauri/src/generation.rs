@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD;
@@ -101,6 +101,72 @@ impl Drop for GenerationPermit {
     }
 }
 
+/// Tracks the engine job behind the in-flight generation so the stop button
+/// can cancel it. Only one generation runs at a time (see GenerationGate).
+#[derive(Clone, Default)]
+pub struct ActiveJob {
+    current: Arc<Mutex<Option<ActiveJobInfo>>>,
+}
+
+#[derive(Clone)]
+struct ActiveJobInfo {
+    base_url: String,
+    job_id: String,
+}
+
+pub struct ActiveJobRegistration {
+    tracker: ActiveJob,
+    job_id: String,
+}
+
+impl ActiveJob {
+    fn register(&self, base_url: &str, job_id: &str) -> ActiveJobRegistration {
+        if let Ok(mut current) = self.current.lock() {
+            *current = Some(ActiveJobInfo {
+                base_url: base_url.to_string(),
+                job_id: job_id.to_string(),
+            });
+        }
+        ActiveJobRegistration {
+            tracker: self.clone(),
+            job_id: job_id.to_string(),
+        }
+    }
+
+    fn clear(&self, job_id: &str) {
+        if let Ok(mut current) = self.current.lock() {
+            if current
+                .as_ref()
+                .is_some_and(|info| info.job_id == job_id)
+            {
+                *current = None;
+            }
+        }
+    }
+}
+
+impl Drop for ActiveJobRegistration {
+    fn drop(&mut self) {
+        self.tracker.clear(&self.job_id);
+    }
+}
+
+/// Cancels the tracked job, if any. Returns false when no generation is in
+/// flight. A job that already finished counts as cancelled successfully.
+pub async fn cancel_active(tracker: &ActiveJob) -> Result<bool, GenerationError> {
+    let info = tracker
+        .current
+        .lock()
+        .ok()
+        .and_then(|current| current.clone());
+    let Some(info) = info else {
+        return Ok(false);
+    };
+    let client = SdClient::new(info.base_url)?;
+    client.cancel_job(&info.job_id).await?;
+    Ok(true)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum GenerationError {
     #[error(transparent)]
@@ -129,6 +195,8 @@ pub enum GenerationError {
     EngineUnreachable(#[source] reqwest::Error),
     #[error("The image engine stopped before the image was ready.")]
     EngineStopped,
+    #[error("The generation was stopped before the image was ready.")]
+    Cancelled,
     #[error("We couldn't reach the custom image endpoint.")]
     EndpointUnreachable(#[source] reqwest::Error),
     #[error("The custom image endpoint stopped responding.")]
@@ -213,6 +281,7 @@ impl From<GenerationError> for CommandError {
                 "engineStopped",
                 Some("The engine may have been closed. Start the generation again.".to_string()),
             ),
+            GenerationError::Cancelled => ("cancelled", None),
             GenerationError::EndpointUnreachable(_) => (
                 "endpointUnreachable",
                 Some(
@@ -389,6 +458,7 @@ pub async fn generate<F>(
     workspace: &WorkspaceManager,
     sidecar: &SidecarManager,
     gate: &GenerationGate,
+    active_job: &ActiveJob,
     progress: F,
 ) -> Result<Generation, GenerationError>
 where
@@ -528,7 +598,7 @@ where
         &loras,
     );
     let log_marker = if external { None } else { sidecar.log_marker() };
-    let bytes = match run_image_job(&client, &request, &progress).await {
+    let bytes = match run_image_job(&client, &request, &progress, active_job).await {
         Ok(bytes) => bytes,
         Err(error) => {
             let error = if external {
@@ -608,8 +678,9 @@ pub async fn smoke_test(
         let client = SdClient::new(base_url)?;
         let request = build_smoke_request();
         let progress = |_event: GenerationProgressEvent| {};
+        let active_job = ActiveJob::default();
 
-        let bytes = match run_image_job(&client, &request, &progress).await {
+        let bytes = match run_image_job(&client, &request, &progress, &active_job).await {
             Ok(bytes) => bytes,
             Err(error) => {
                 let sidecar = sidecar.clone();
@@ -1076,6 +1147,31 @@ impl SdClient {
 
         serde_json::from_str(&body).map_err(|_| GenerationError::BadResponse)
     }
+
+    async fn cancel_job(&self, job_id: &str) -> Result<(), GenerationError> {
+        let response = self
+            .http
+            .delete(format!("{}/sdcpp/v1/jobs/{}", self.base_url, job_id))
+            .send()
+            .await
+            .map_err(GenerationError::EngineUnreachable)?;
+        let status = response.status();
+        if status == StatusCode::NOT_FOUND || status == StatusCode::GONE {
+            // The job already finished or the engine forgot it; nothing to stop.
+            return Ok(());
+        }
+        if !status.is_success() {
+            let body = response
+                .text()
+                .await
+                .map_err(GenerationError::EngineUnreachable)?;
+            return Err(GenerationError::EngineRejected {
+                status: status.as_u16(),
+                message: api_error_message(status, &body),
+            });
+        }
+        Ok(())
+    }
 }
 
 impl GenerationError {
@@ -1088,11 +1184,13 @@ async fn run_image_job<F>(
     client: &SdClient,
     request: &SdImageRequest,
     progress: &F,
+    active_job: &ActiveJob,
 ) -> Result<Vec<u8>, GenerationError>
 where
     F: Fn(GenerationProgressEvent) + Send + Sync,
 {
     let job_id = client.submit(request).await?;
+    let _registration = active_job.register(&client.base_url, &job_id);
     let deadline = Instant::now() + MAX_JOB_DURATION;
     let mut last_progress_key = String::new();
     let mut network_failures = 0;
@@ -1117,12 +1215,7 @@ where
                 match job.status.as_str() {
                     "completed" => return extract_image(job),
                     "failed" => return Err(job_failure(job.error)),
-                    "cancelled" => {
-                        return Err(GenerationError::JobFailed {
-                            code: Some("cancelled".to_string()),
-                            message: "The image job was cancelled.".to_string(),
-                        })
-                    }
+                    "cancelled" => return Err(GenerationError::Cancelled),
                     "queued" | "generating" => {}
                     _ => return Err(GenerationError::BadResponse),
                 }
@@ -1827,7 +1920,7 @@ mod tests {
                 .push(event);
         };
 
-        let result = run_image_job(&client, &request, &progress)
+        let result = run_image_job(&client, &request, &progress, &ActiveJob::default())
             .await
             .expect("job completes");
         assert_eq!(result, body);

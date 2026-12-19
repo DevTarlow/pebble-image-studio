@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type DragEvent,
@@ -26,7 +27,57 @@ const GALLERY_PAGE_SIZE = 60;
 const CARD_ACTION_BUTTON =
   "pointer-events-auto flex size-8 items-center justify-center rounded-full bg-white/90 text-slate-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50";
 
-function columnCountForWidth(width: number): number {
+type GallerySize = "small" | "medium" | "large";
+type GallerySort = "newest" | "oldest";
+
+const GALLERY_SIZES: readonly GallerySize[] = ["small", "medium", "large"];
+const GALLERY_SORTS: readonly GallerySort[] = ["newest", "oldest"];
+const SIZE_STORAGE_KEY = "pebble:gallery-size";
+const SORT_STORAGE_KEY = "pebble:gallery-sort";
+
+function loadPreference<T extends string>(
+  key: string,
+  fallback: T,
+  allowed: readonly T[],
+): T {
+  try {
+    const stored = window.localStorage.getItem(key);
+    if (stored !== null && (allowed as readonly string[]).includes(stored)) {
+      return stored as T;
+    }
+  } catch {
+    // Storage can be unavailable; fall back to the default.
+  }
+  return fallback;
+}
+
+function savePreference(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Storage can be unavailable; the in-memory state still applies.
+  }
+}
+
+function columnCountForWidth(width: number, size: GallerySize): number {
+  if (size === "small") {
+    if (width >= 1024) {
+      return 6;
+    }
+    if (width >= 640) {
+      return 4;
+    }
+    return 3;
+  }
+  if (size === "large") {
+    if (width >= 1024) {
+      return 3;
+    }
+    if (width >= 640) {
+      return 2;
+    }
+    return 1;
+  }
   if (width >= 1024) {
     return 4;
   }
@@ -406,6 +457,12 @@ export function Gallery({
   const [columnCount, setColumnCount] = useState(2);
   const [columnWidth, setColumnWidth] = useState(0);
   const [visibleCount, setVisibleCount] = useState(GALLERY_PAGE_SIZE);
+  const [size, setSize] = useState<GallerySize>(() =>
+    loadPreference(SIZE_STORAGE_KEY, "medium", GALLERY_SIZES),
+  );
+  const [sort, setSort] = useState<GallerySort>(() =>
+    loadPreference(SORT_STORAGE_KEY, "newest", GALLERY_SORTS),
+  );
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<number>>(
     new Set<number>(),
   );
@@ -435,6 +492,20 @@ export function Gallery({
 
   const selectionActive = selectedIds.size > 0;
   const binNames = new Map(bins.map((bin) => [bin.id, bin.name]));
+  const ordered = useMemo(
+    () => (sort === "oldest" ? [...generations].reverse() : generations),
+    [generations, sort],
+  );
+
+  function changeSize(next: GallerySize) {
+    setSize(next);
+    savePreference(SIZE_STORAGE_KEY, next);
+  }
+
+  function changeSort(next: GallerySort) {
+    setSort(next);
+    savePreference(SORT_STORAGE_KEY, next);
+  }
 
   function toggleSelect(id: number) {
     setSelectedIds((current) => {
@@ -493,7 +564,7 @@ export function Gallery({
       return;
     }
     const measure = (width: number) => {
-      const cols = columnCountForWidth(width);
+      const cols = columnCountForWidth(width, size);
       setColumnCount(cols);
       setColumnWidth((width - MASONRY_GAP * (cols - 1)) / cols);
     };
@@ -506,7 +577,7 @@ export function Gallery({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [generations.length]);
+  }, [generations.length, size]);
 
   if (status === "failed") {
     return (
@@ -578,7 +649,7 @@ export function Gallery({
             </span>
           </h2>
         </div>
-        {selectionActive && (
+        {selectionActive ? (
           <div className="flex items-center gap-2">
             <span className="text-[13px] tabular-nums text-slate-500">
               {selectedIds.size} selected
@@ -624,6 +695,58 @@ export function Gallery({
               </svg>
             </button>
           </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <div
+              role="group"
+              aria-label="Thumbnail size"
+              className="flex items-center rounded-full border border-slate-300/80 bg-white/70 p-0.5"
+            >
+              {GALLERY_SIZES.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={size === option}
+                  onClick={() => changeSize(option)}
+                  title={
+                    option === "small"
+                      ? "Small thumbnails"
+                      : option === "medium"
+                        ? "Medium thumbnails"
+                        : "Large thumbnails"
+                  }
+                  className={`h-7 rounded-full px-2 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+                    size === option
+                      ? "bg-slate-900 text-slate-50"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {option === "small" ? "S" : option === "medium" ? "M" : "L"}
+                </button>
+              ))}
+            </div>
+            <div
+              role="group"
+              aria-label="Sort order"
+              className="flex items-center rounded-full border border-slate-300/80 bg-white/70 p-0.5"
+            >
+              {GALLERY_SORTS.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={sort === option}
+                  onClick={() => changeSort(option)}
+                  className={`h-7 rounded-full px-2.5 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+                    sort === option
+                      ? "bg-slate-900 text-slate-50"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {option === "newest" ? "Newest" : "Oldest"}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
       </div>
       <div
@@ -634,7 +757,7 @@ export function Gallery({
           gridAutoRows: `${MASONRY_ROW}px`,
         }}
       >
-        {generations.slice(0, visibleCount).map((generation) => (
+        {ordered.slice(0, visibleCount).map((generation) => (
           <GalleryCard
             key={generation.id}
             generation={generation}

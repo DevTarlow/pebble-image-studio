@@ -5,6 +5,7 @@ import {
   type CommandFailure,
 } from "../lib/errors";
 import {
+  cancelGeneration,
   generateImage,
   listenForGenerationProgress,
   type GenerateImageInput,
@@ -46,14 +47,31 @@ export function useImageGeneration() {
       return generation;
     } catch (error: unknown) {
       active.current = false;
+      const failure = describeCommandFailure(error);
+      if (failure.code === "cancelled") {
+        // The user stopped the generation; that is not a failure.
+        setState({ status: "idle" });
+        return null;
+      }
       setState({
         status: "failed",
-        failure: describeCommandFailure(error),
+        failure,
       });
       return null;
     } finally {
       active.current = false;
       unlisten?.();
+    }
+  }
+
+  async function cancel(): Promise<void> {
+    if (!active.current) {
+      return;
+    }
+    try {
+      await cancelGeneration();
+    } catch {
+      // The in-flight generate settles on its own when the engine job ends.
     }
   }
 
@@ -63,5 +81,5 @@ export function useImageGeneration() {
     );
   }
 
-  return { state, generate, clearFailure };
+  return { state, generate, cancel, clearFailure };
 }

@@ -1,6 +1,7 @@
 export interface CommandFailure {
   message: string;
   hint: string | null;
+  code?: string | null;
 }
 
 const FALLBACK_MESSAGE = "The operation could not be completed.";
@@ -11,7 +12,7 @@ const FALLBACK_MESSAGE = "The operation could not be completed.";
  */
 export function describeCommandFailure(error: unknown): CommandFailure {
   if (typeof error === "string" && error.trim().length > 0) {
-    return { message: error, hint: null };
+    return { message: error, hint: null, code: null };
   }
 
   if (typeof error === "object" && error !== null) {
@@ -24,9 +25,13 @@ export function describeCommandFailure(error: unknown): CommandFailure {
       typeof fields.hint === "string" && fields.hint.trim().length > 0
         ? fields.hint
         : null;
+    const code =
+      typeof fields.code === "string" && fields.code.trim().length > 0
+        ? fields.code
+        : null;
 
-    return { message, hint };
+    return { message, hint, code };
   }
 
-  return { message: FALLBACK_MESSAGE, hint: null };
+  return { message: FALLBACK_MESSAGE, hint: null, code: null };
 }

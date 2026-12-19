@@ -19,7 +19,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::generation::{
-    generate, GenerateImageInput, GenerationGate, GenerationLoraInput, GenerationProgressEvent,
+    generate, ActiveJob, GenerateImageInput, GenerationGate, GenerationLoraInput,
+    GenerationProgressEvent,
 };
 use crate::hardware::{self, HardwareReport};
 use crate::models::{self, ModelPlan};
@@ -288,7 +289,9 @@ async fn run_case(
 
         let (peaks, stop, sampler) = MemoryPeaks::start();
         let started = Instant::now();
-        let outcome = generate(input.clone(), workspace, sidecar, gate, progress).await;
+        let active_job = ActiveJob::default();
+        let outcome =
+            generate(input.clone(), workspace, sidecar, gate, &active_job, progress).await;
         let duration_ms = started.elapsed().as_millis() as u64;
         stop.store(true, Ordering::Relaxed);
         let _ = sampler.join();

@@ -69,6 +69,11 @@ export async function unloadModel(): Promise<EngineStatus> {
   return invoke<EngineStatus>("unload_model");
 }
 
+/** Stops the in-flight generation. Returns false when none is running. */
+export async function cancelGeneration(): Promise<boolean> {
+  return invoke<boolean>("cancel_generation");
+}
+
 export async function getEngineStatus(): Promise<EngineStatus> {
   return invoke<EngineStatus>("get_engine_status");
 }

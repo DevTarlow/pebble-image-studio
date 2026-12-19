@@ -65,6 +65,9 @@ not treated as supported.
   while at rest.
 - Gallery and lightbox actions for copying the PNG to the clipboard, reusing a
   prompt, adding an image as a reference, and brush editing.
+- A Stop button next to Generate cancels an in-flight generation. Gallery view
+  controls switch thumbnail size (small, medium, large) and sort order (newest
+  or oldest first), and the choice is remembered between sessions.
 - Focused Brush/Mask editing that creates a linked child image.
 - A managed `sd-server` sidecar that starts lazily, keeps the text encoder on
   the CPU, caps VRAM with desktop headroom, sleeps after five minutes idle,

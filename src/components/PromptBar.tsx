@@ -98,6 +98,7 @@ export function PromptBar({
   generationState,
   canGenerate,
   onGenerate,
+  onStop,
 }: {
   prompt: string;
   onPromptChange: (value: string) => void;
@@ -116,6 +117,7 @@ export function PromptBar({
   generationState: ImageGenerationState;
   canGenerate: boolean;
   onGenerate: () => void;
+  onStop: () => void;
 }) {
   const [loraOpen, setLoraOpen] = useState(false);
   const [loraError, setLoraError] = useState<string | null>(null);
@@ -514,6 +516,24 @@ export function PromptBar({
                   </span>
                   Ref
                 </button>
+                {generating && (
+                  <button
+                    type="button"
+                    onClick={onStop}
+                    title="Stop the current generation"
+                    className="inline-flex h-10 items-center gap-1.5 rounded-full border border-red-300/80 bg-white/70 px-4 text-sm font-medium text-red-700 transition-colors hover:border-red-400 hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                      className="size-3.5"
+                    >
+                      <rect x="6" y="6" width="12" height="12" rx="2" />
+                    </svg>
+                    Stop
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={generateDisabled}

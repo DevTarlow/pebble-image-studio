@@ -251,6 +251,7 @@ function StudioWorkspace({
         generationState={generation.state}
         canGenerate={prompt.trim().length > 0}
         onGenerate={() => void generateFromPrompt()}
+        onStop={() => void generation.cancel()}
       />
 
       {selectedGeneration !== null && (
