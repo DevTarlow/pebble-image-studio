@@ -36,5 +36,10 @@ The engine receives the tier guardrails on every launch:
 --auto-fit on --max-vram <tier cap in GiB> --flash-attn auto --vae-tiling
 ```
 
+Attached LoRAs are staged into `<models folder>/loras` and the engine is launched
+with `--lora-model-dir` pointing there. It accepts only the catalog IDs reported
+for that directory, so the app copies selected `.safetensors` files into it and
+sends the staged filename in the structured LoRA request.
+
 It listens only on `127.0.0.1` on an ephemeral port and is stopped after five
 minutes of idleness, by the Free VRAM command, or when the app exits.

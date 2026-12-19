@@ -406,13 +406,6 @@ fn valid_remote_path(value: &str) -> bool {
         })
 }
 
-fn select_required<'a>(
-    manifest: &'a Manifest,
-    tier_quant: &str,
-) -> Result<Vec<&'a ModelSpec>, ModelsError> {
-    select_for_mode(manifest, tier_quant, GenerationMode::Turbo)
-}
-
 fn select_for_mode<'a>(
     manifest: &'a Manifest,
     tier_quant: &str,
@@ -491,9 +484,13 @@ pub fn engine_model_files(
     })
 }
 
-pub fn build_plan(models_dir: &Path, tier_quant: &str) -> Result<ModelPlan, ModelsError> {
+pub fn build_plan_for_mode(
+    models_dir: &Path,
+    tier_quant: &str,
+    mode: GenerationMode,
+) -> Result<ModelPlan, ModelsError> {
     let manifest = load_manifest()?;
-    let selected = select_required(&manifest, tier_quant)?;
+    let selected = select_for_mode(&manifest, tier_quant, mode)?;
     let mut files = Vec::with_capacity(selected.len());
 
     for spec in selected {
@@ -611,13 +608,14 @@ pub async fn download_required_models<F>(
     client: &Client,
     models_dir: &Path,
     tier_quant: &str,
+    mode: GenerationMode,
     progress: F,
 ) -> Result<(), ModelsError>
 where
     F: Fn(ModelDownloadEvent) + Send + Sync,
 {
     let manifest = load_manifest()?;
-    let selected = select_required(&manifest, tier_quant)?;
+    let selected = select_for_mode(&manifest, tier_quant, mode)?;
     fs::create_dir_all(models_dir)?;
 
     for spec in selected {
@@ -787,7 +785,8 @@ mod tests {
     #[test]
     fn the_bundled_manifest_is_valid_and_pins_all_required_files() {
         let manifest = load_manifest().expect("valid manifest");
-        let required = select_required(&manifest, "Q4_K").expect("Q4 required set");
+        let required =
+            select_for_mode(&manifest, "Q4_K", GenerationMode::Turbo).expect("Q4 required set");
 
         assert_eq!(
             required
@@ -802,22 +801,25 @@ mod tests {
             ]
         );
 
-        let high = select_required(&manifest, "Q6_K").expect("Q6 required set");
+        let high =
+            select_for_mode(&manifest, "Q6_K", GenerationMode::Turbo).expect("Q6 required set");
         assert_eq!(high[0].file_name, "qwen-image-2.1-turbo-Q6_K.gguf");
     }
 
     #[test]
     fn q6_falls_back_to_q4_when_the_q6_entry_is_missing() {
         let mut manifest = load_manifest().expect("valid manifest");
-        let q6_name = select_required(&manifest, "Q6_K").expect("Q6 model")[0]
-            .file_name
-            .clone();
+        let q6_name = select_for_mode(&manifest, "Q6_K", GenerationMode::Turbo).expect("Q6 model")
+            [0]
+        .file_name
+        .clone();
         manifest
             .models
             .retain(|model| model.id != "qwen-image-2.1-turbo-q6-k");
         validate_manifest(&manifest).expect("Q6 is optional for the manifest");
 
-        let fallback = select_required(&manifest, "Q6_K").expect("fallback to the Q4 model");
+        let fallback = select_for_mode(&manifest, "Q6_K", GenerationMode::Turbo)
+            .expect("fallback to the Q4 model");
 
         assert_eq!(fallback[0].file_name, "qwen-image-2.1-turbo-Q4_K_M.gguf");
         assert_eq!(q6_name, "qwen-image-2.1-turbo-Q6_K.gguf");
@@ -844,7 +846,8 @@ mod tests {
         let models_dir = temporary.path().join("models");
         fs::create_dir_all(&models_dir).expect("create models folder");
         let manifest = load_manifest().expect("valid manifest");
-        let required = select_required(&manifest, "Q4_K").expect("required files");
+        let required =
+            select_for_mode(&manifest, "Q4_K", GenerationMode::Turbo).expect("required files");
         let turbo = required[0];
         let encoder = required[1];
 
@@ -853,7 +856,8 @@ mod tests {
         fs::write(models_dir.join(&encoder.file_name), vec![0u8; 64])
             .expect("write unverified file");
 
-        let plan = build_plan(&models_dir, "Q4_K").expect("build plan");
+        let plan =
+            build_plan_for_mode(&models_dir, "Q4_K", GenerationMode::Turbo).expect("build plan");
         assert_eq!(plan.files[0].status, ModelFileState::Partial);
         assert_eq!(plan.files[0].available_bytes, 32);
         assert_eq!(plan.files[1].status, ModelFileState::Unverified);
@@ -957,5 +961,31 @@ mod tests {
         let quality = engine_model_files(&models_dir, "Q4_K", GenerationMode::Quality)
             .expect_err("missing Quality files");
         assert!(matches!(quality, ModelsError::NotReady { quality: true }));
+    }
+
+    #[test]
+    fn quality_plan_uses_the_base_model_and_shared_components() {
+        let temporary = tempdir().expect("temporary directory");
+        let models_dir = temporary.path().join("models");
+        fs::create_dir_all(&models_dir).expect("create models folder");
+
+        let plan = build_plan_for_mode(&models_dir, "Q4_K", GenerationMode::Quality)
+            .expect("quality plan");
+        let roles: Vec<ModelRole> = plan.files.iter().map(|file| file.role).collect();
+
+        assert_eq!(
+            roles,
+            vec![
+                ModelRole::Base,
+                ModelRole::TextEncoder,
+                ModelRole::Mmproj,
+                ModelRole::Vae
+            ]
+        );
+        assert!(!plan.all_ready);
+
+        let turbo =
+            build_plan_for_mode(&models_dir, "Q4_K", GenerationMode::Turbo).expect("Turbo plan");
+        assert_eq!(turbo.files[0].role, ModelRole::Turbo);
     }
 }

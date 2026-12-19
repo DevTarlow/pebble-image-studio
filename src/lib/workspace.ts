@@ -81,6 +81,14 @@ export async function openWorkspace(path: string): Promise<WorkspaceSnapshot> {
   return invoke<WorkspaceSnapshot>("open_workspace", { path });
 }
 
+export async function allowMediaFiles(paths: string[]): Promise<void> {
+  return invoke<void>("allow_media_files", { paths });
+}
+
+export async function openWorkspaceFolder(): Promise<void> {
+  return invoke<void>("open_workspace_folder");
+}
+
 export async function setModelsFolder(path: string): Promise<WorkspaceSnapshot> {
   return invoke<WorkspaceSnapshot>("set_models_folder", { path });
 }

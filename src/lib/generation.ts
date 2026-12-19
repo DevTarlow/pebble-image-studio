@@ -13,6 +13,14 @@ export interface GenerateImageInput {
   binId?: number | null;
   parentId?: number | null;
   referencePaths?: string[];
+  initImagePath?: string | null;
+  maskImage?: string | null;
+  loras?: GenerationLora[];
+}
+
+export interface GenerationLora {
+  path: string;
+  weight: number;
 }
 
 export interface GenerationProgressEvent {
@@ -38,7 +46,26 @@ export interface EngineStatus {
 export async function generateImage(
   input: GenerateImageInput,
 ): Promise<Generation> {
-  return invoke<Generation>("generate_image", { input });
+  const payload: GenerateImageInput = {
+    prompt: input.prompt,
+    mode: input.mode,
+    width: input.width,
+    height: input.height,
+  };
+  if (input.seed !== undefined) payload.seed = input.seed;
+  if (input.isRgba !== undefined) payload.isRgba = input.isRgba;
+  if (input.binId !== undefined) payload.binId = input.binId;
+  if (input.parentId !== undefined) payload.parentId = input.parentId;
+  if (input.referencePaths !== undefined) {
+    payload.referencePaths = input.referencePaths;
+  }
+  if (input.initImagePath !== undefined) {
+    payload.initImagePath = input.initImagePath;
+  }
+  if (input.maskImage !== undefined) payload.maskImage = input.maskImage;
+  if (input.loras !== undefined) payload.loras = input.loras;
+
+  return invoke<Generation>("generate_image", { input: payload });
 }
 
 export async function unloadModel(): Promise<EngineStatus> {

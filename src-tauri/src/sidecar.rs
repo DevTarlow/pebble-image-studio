@@ -82,6 +82,7 @@ impl From<SidecarError> for CommandError {
 pub struct EngineLaunchConfig {
     pub mode: GenerationMode,
     pub models: EngineModelFiles,
+    pub lora_dir: PathBuf,
     pub max_vram_bytes: u64,
 }
 
@@ -363,6 +364,7 @@ impl SidecarManager {
             .ok_or(SidecarError::EngineMissing)?;
         let port = free_local_port()?;
         let args = engine_args(config, port);
+        let _ = std::fs::create_dir_all(&config.lora_dir);
 
         let mut command = Command::new(binary);
         command.args(args).stdin(Stdio::null());
@@ -491,6 +493,8 @@ fn engine_args(config: &EngineLaunchConfig, port: u16) -> Vec<OsString> {
     args.push(config.models.text_encoder.as_os_str().to_os_string());
     add_flag(&mut args, "--llm_vision");
     args.push(config.models.mmproj.as_os_str().to_os_string());
+    add_flag(&mut args, "--lora-model-dir");
+    args.push(config.lora_dir.as_os_str().to_os_string());
     add_flag(&mut args, "--auto-fit");
     add_flag(&mut args, "on");
     add_flag(&mut args, "--max-vram");
@@ -545,6 +549,7 @@ mod tests {
                 mmproj: PathBuf::from("/models/mmproj.gguf"),
                 vae: PathBuf::from("/models/vae.safetensors"),
             },
+            lora_dir: PathBuf::from("/models/loras"),
             max_vram_bytes: 4_831_838_208,
         }
     }
@@ -593,6 +598,10 @@ mod tests {
         assert_eq!(
             value_after(&args, "--llm_vision").as_deref(),
             Some("/models/mmproj.gguf")
+        );
+        assert_eq!(
+            value_after(&args, "--lora-model-dir").as_deref(),
+            Some("/models/loras")
         );
     }
 

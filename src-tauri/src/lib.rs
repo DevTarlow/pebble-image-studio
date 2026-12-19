@@ -8,6 +8,7 @@ mod sidecar;
 mod workspace;
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 use error::CommandError;
@@ -18,7 +19,8 @@ use sidecar::{EngineStatus, SidecarManager, IDLE_TIMEOUT};
 use tauri::{AppHandle, Emitter, Manager, State};
 use workspace::{
     Bin, DeleteGenerationInput, DeleteGenerationResult, Generation, GenerationChanges,
-    ListGenerations, NewGeneration, WorkspaceError, WorkspaceManager, WorkspaceSnapshot,
+    GenerationMode, ListGenerations, NewGeneration, WorkspaceError, WorkspaceManager,
+    WorkspaceSnapshot,
 };
 
 /// Thin IPC wrapper. The probe performs blocking driver and OS calls, so it
@@ -67,21 +69,86 @@ async fn detected_model_tier() -> Result<&'static str, CommandError> {
     }
 }
 
+async fn model_plan_for_mode(
+    workspace: WorkspaceManager,
+    mode: GenerationMode,
+) -> Result<ModelPlan, CommandError> {
+    let tier_quant = detected_model_tier().await?;
+    let models_dir = run_workspace_task(move || workspace.models_directory()).await?;
+    run_models_task(move || models::build_plan_for_mode(&models_dir, tier_quant, mode)).await
+}
+
+async fn download_model_set(
+    app: AppHandle,
+    workspace: WorkspaceManager,
+    gate: ModelDownloadGate,
+    mode: GenerationMode,
+) -> Result<ModelPlan, CommandError> {
+    let Some(_permit) = gate.try_start() else {
+        return Err(CommandError::new(
+            "downloadInProgress",
+            "Models are already downloading.",
+            Some("Wait for the current download to finish before starting another.".to_string()),
+        ));
+    };
+
+    let tier_quant = detected_model_tier().await?;
+    let models_dir = run_workspace_task(move || workspace.models_directory()).await?;
+    let client = models::build_http_client().map_err(CommandError::from)?;
+    let event_app = app.clone();
+    let progress = move |event: ModelDownloadEvent| {
+        let _ = event_app.emit("model-download", event);
+    };
+
+    models::download_required_models(&client, &models_dir, tier_quant, mode, progress)
+        .await
+        .map_err(CommandError::from)?;
+
+    let plan_dir = models_dir.clone();
+    run_models_task(move || models::build_plan_for_mode(&plan_dir, tier_quant, mode)).await
+}
+
+fn allow_workspace_scope(
+    app: &AppHandle,
+    snapshot: &WorkspaceSnapshot,
+) -> Result<(), CommandError> {
+    if let Some(workspace) = &snapshot.workspace {
+        let root = std::fs::canonicalize(Path::new(&workspace.path))
+            .unwrap_or_else(|_| PathBuf::from(&workspace.path));
+        app.asset_protocol_scope()
+            .allow_directory(&root, true)
+            .map_err(|_| {
+                CommandError::new(
+                    "assetScopeFailed",
+                    "Pebble couldn't prepare the workspace for image previews.",
+                    Some("Restart Pebble Image Studio and try again.".to_string()),
+                )
+            })?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn get_workspace(
+    app: AppHandle,
     workspace: State<'_, WorkspaceManager>,
 ) -> Result<WorkspaceSnapshot, CommandError> {
     let workspace = workspace.inner().clone();
-    run_workspace_task(move || workspace.snapshot()).await
+    let snapshot = run_workspace_task(move || workspace.snapshot()).await?;
+    allow_workspace_scope(&app, &snapshot)?;
+    Ok(snapshot)
 }
 
 #[tauri::command]
 async fn open_workspace(
+    app: AppHandle,
     path: String,
     workspace: State<'_, WorkspaceManager>,
 ) -> Result<WorkspaceSnapshot, CommandError> {
     let workspace = workspace.inner().clone();
-    run_workspace_task(move || workspace.open_workspace(&path)).await
+    let snapshot = run_workspace_task(move || workspace.open_workspace(&path)).await?;
+    allow_workspace_scope(&app, &snapshot)?;
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -172,10 +239,17 @@ async fn set_models_folder(
 
 #[tauri::command]
 async fn get_model_plan(workspace: State<'_, WorkspaceManager>) -> Result<ModelPlan, CommandError> {
-    let tier_quant = detected_model_tier().await?;
     let workspace = workspace.inner().clone();
-    let models_dir = run_workspace_task(move || workspace.models_directory()).await?;
-    run_models_task(move || models::build_plan(&models_dir, tier_quant)).await
+    model_plan_for_mode(workspace, GenerationMode::Turbo).await
+}
+
+#[tauri::command]
+async fn get_model_plan_for_mode(
+    mode: GenerationMode,
+    workspace: State<'_, WorkspaceManager>,
+) -> Result<ModelPlan, CommandError> {
+    let workspace = workspace.inner().clone();
+    model_plan_for_mode(workspace, mode).await
 }
 
 #[tauri::command]
@@ -184,44 +258,30 @@ async fn download_models(
     workspace: State<'_, WorkspaceManager>,
     gate: State<'_, ModelDownloadGate>,
 ) -> Result<ModelPlan, CommandError> {
-    let Some(_permit) = gate.try_start() else {
-        return Err(CommandError::new(
-            "downloadInProgress",
-            "Models are already downloading.",
-            Some("Wait for the current download to finish before starting another.".to_string()),
-        ));
-    };
-
-    let tier_quant = detected_model_tier().await?;
     let workspace = workspace.inner().clone();
-    let models_dir = run_workspace_task(move || workspace.models_directory()).await?;
-    let client = models::build_http_client().map_err(CommandError::from)?;
-    let event_app = app.clone();
-    let progress = move |event: ModelDownloadEvent| {
-        let _ = event_app.emit("model-download", event);
-    };
+    let gate = gate.inner().clone();
+    download_model_set(app, workspace, gate, GenerationMode::Turbo).await
+}
 
-    models::download_required_models(&client, &models_dir, tier_quant, progress)
-        .await
-        .map_err(CommandError::from)?;
-
-    let plan_dir = models_dir.clone();
-    run_models_task(move || models::build_plan(&plan_dir, tier_quant)).await
+#[tauri::command]
+async fn download_models_for_mode(
+    mode: GenerationMode,
+    app: AppHandle,
+    workspace: State<'_, WorkspaceManager>,
+    gate: State<'_, ModelDownloadGate>,
+) -> Result<ModelPlan, CommandError> {
+    let workspace = workspace.inner().clone();
+    let gate = gate.inner().clone();
+    download_model_set(app, workspace, gate, mode).await
 }
 
 #[tauri::command]
 async fn complete_onboarding(
     workspace: State<'_, WorkspaceManager>,
 ) -> Result<WorkspaceSnapshot, CommandError> {
-    let tier_quant = detected_model_tier().await?;
     let workspace = workspace.inner().clone();
     let workspace_for_plan = workspace.clone();
-    let models_dir = run_workspace_task(move || workspace_for_plan.models_directory()).await?;
-    let plan = run_models_task({
-        let models_dir = models_dir.clone();
-        move || models::build_plan(&models_dir, tier_quant)
-    })
-    .await?;
+    let plan = model_plan_for_mode(workspace_for_plan, GenerationMode::Turbo).await?;
 
     if !plan.all_ready {
         return Err(CommandError::new(
@@ -265,6 +325,84 @@ async fn unload_model(sidecar: State<'_, SidecarManager>) -> Result<EngineStatus
 #[tauri::command]
 fn get_engine_status(sidecar: State<'_, SidecarManager>) -> EngineStatus {
     sidecar.inner().status()
+}
+
+#[tauri::command]
+fn allow_media_files(app: AppHandle, paths: Vec<String>) -> Result<(), CommandError> {
+    let scope = app.asset_protocol_scope();
+
+    for path_text in paths {
+        let path = Path::new(&path_text);
+        let supported_extension = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                matches!(
+                    extension.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "webp"
+                )
+            });
+
+        if !path.is_absolute() || !path.is_file() || !supported_extension {
+            return Err(CommandError::new(
+                "referenceImageUnavailable",
+                format!("That reference image can't be used: {path_text}"),
+                Some("Choose an existing PNG, JPEG, or WebP image.".to_string()),
+            ));
+        }
+
+        let canonical = std::fs::canonicalize(path).map_err(|_| {
+            CommandError::new(
+                "referenceImageUnavailable",
+                format!("That reference image can't be used: {path_text}"),
+                Some("Choose an existing PNG, JPEG, or WebP image.".to_string()),
+            )
+        })?;
+        scope.allow_file(&canonical).map_err(|_| {
+            CommandError::new(
+                "assetScopeFailed",
+                "Pebble couldn't prepare that image for preview.",
+                Some("Try adding the image again.".to_string()),
+            )
+        })?;
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_workspace_folder(workspace: State<'_, WorkspaceManager>) -> Result<(), CommandError> {
+    let workspace = workspace.inner().clone();
+    let folder = run_workspace_task(move || workspace.workspace_directory()).await?;
+    open_folder(&folder).map_err(|_| {
+        CommandError::new(
+            "openFolderFailed",
+            "We couldn't open the workspace folder.",
+            Some(
+                "Open the workspace folder from Explorer or your file manager instead.".to_string(),
+            ),
+        )
+    })
+}
+
+fn open_folder(folder: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let mut child = Command::new("explorer.exe").arg(folder).spawn()?;
+    #[cfg(target_os = "linux")]
+    let mut child = Command::new("xdg-open").arg(folder).spawn()?;
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let mut child = {
+        let _ = folder;
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "opening folders is not supported on this platform",
+        ));
+    };
+
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 fn resolve_engine_binary(app: &AppHandle) -> Option<PathBuf> {
@@ -358,11 +496,15 @@ pub fn run() {
             delete_generation,
             set_models_folder,
             get_model_plan,
+            get_model_plan_for_mode,
             download_models,
+            download_models_for_mode,
             complete_onboarding,
             generate_image,
             unload_model,
             get_engine_status,
+            allow_media_files,
+            open_workspace_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Pebble Image Studio");

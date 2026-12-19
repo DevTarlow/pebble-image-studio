@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
+import type { GenerationMode } from "./workspace";
+
 export type ModelRole = "turbo" | "base" | "textEncoder" | "mmproj" | "vae";
 export type ModelFileState = "missing" | "partial" | "unverified" | "ready";
 
@@ -44,8 +46,20 @@ export async function getModelPlan(): Promise<ModelPlan> {
   return invoke<ModelPlan>("get_model_plan");
 }
 
+export async function getModelPlanForMode(
+  mode: GenerationMode,
+): Promise<ModelPlan> {
+  return invoke<ModelPlan>("get_model_plan_for_mode", { mode });
+}
+
 export async function downloadModels(): Promise<ModelPlan> {
   return invoke<ModelPlan>("download_models");
+}
+
+export async function downloadModelsForMode(
+  mode: GenerationMode,
+): Promise<ModelPlan> {
+  return invoke<ModelPlan>("download_models_for_mode", { mode });
 }
 
 export function listenForModelDownloads(

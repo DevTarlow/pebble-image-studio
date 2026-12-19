@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { InlineError } from "./components/InlineError";
 import { OnboardingWizard } from "./components/onboarding/OnboardingWizard";
-import { StudioPlaceholder } from "./components/StudioPlaceholder";
+import { Studio } from "./components/Studio";
 import { StudioShell } from "./components/StudioShell";
 import {
   describeCommandFailure,
@@ -95,11 +95,11 @@ export default function App() {
   }
 
   const { setup } = state;
-  const onboardingComplete =
-    setup.onboardingCompleted && setup.workspace !== null;
 
-  if (onboardingComplete) {
-    return <StudioPlaceholder setup={setup} />;
+  if (setup.onboardingCompleted && setup.workspace !== null) {
+    return (
+      <Studio workspace={setup.workspace} modelsPath={setup.modelsPath} />
+    );
   }
 
   return (

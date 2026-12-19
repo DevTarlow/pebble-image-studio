@@ -10,6 +10,7 @@ use base64::Engine as _;
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 use crate::error::CommandError;
@@ -47,6 +48,19 @@ pub struct GenerateImageInput {
     pub parent_id: Option<i64>,
     #[serde(default)]
     pub reference_paths: Vec<String>,
+    #[serde(default)]
+    pub init_image_path: Option<String>,
+    #[serde(default)]
+    pub mask_image: Option<String>,
+    #[serde(default)]
+    pub loras: Vec<GenerationLoraInput>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerationLoraInput {
+    pub path: String,
+    pub weight: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -297,6 +311,23 @@ where
             "The seed must be zero or greater.".to_string(),
         ));
     }
+    if input.init_image_path.is_some() != input.mask_image.is_some() {
+        return Err(GenerationError::InvalidInput(
+            "A brush edit needs both the original image and a painted mask.".to_string(),
+        ));
+    }
+    if let Some(mask) = &input.mask_image {
+        if mask.trim().is_empty() {
+            return Err(GenerationError::InvalidInput(
+                "The edit mask cannot be empty.".to_string(),
+            ));
+        }
+        if mask.len() > MAX_REFERENCE_BYTES as usize {
+            return Err(GenerationError::InvalidInput(
+                "The edit mask is too large.".to_string(),
+            ));
+        }
+    }
     let seed = input.seed.unwrap_or_else(next_seed);
 
     let report = tokio::task::spawn_blocking(hardware::probe)
@@ -312,6 +343,14 @@ where
     let references =
         spawn_blocking_generation(move || load_references(&tags, max_references)).await??;
 
+    let init_image = match input.init_image_path.clone() {
+        Some(path) => {
+            let data = spawn_blocking_generation(move || load_edit_image(&path)).await??;
+            Some(data)
+        }
+        None => None,
+    };
+
     let workspace_for_dir = workspace.clone();
     let models_dir = spawn_blocking_generation(move || workspace_for_dir.models_directory())
         .await?
@@ -324,6 +363,12 @@ where
 
     let tier_quant = tier.turbo_quant.as_str();
     let mode = input.mode;
+    let lora_dir = models_dir.join("loras");
+    let lora_inputs = input.loras.clone();
+    let lora_dir_for_prepare = lora_dir.clone();
+    let loras =
+        spawn_blocking_generation(move || prepare_loras(&lora_inputs, &lora_dir_for_prepare))
+            .await??;
     let models_for_lookup = models_dir.clone();
     let model_files =
         spawn_blocking_generation(move || engine_model_files(&models_for_lookup, tier_quant, mode))
@@ -332,6 +377,7 @@ where
     let launch_config = EngineLaunchConfig {
         mode,
         models: model_files,
+        lora_dir,
         max_vram_bytes: tier.max_vram_bytes,
     };
 
@@ -350,7 +396,14 @@ where
 
     let base_url = sidecar.ensure_running(launch_config).await?;
     let client = SdClient::new(base_url)?;
-    let request = build_api_request(&prompt, seed, &input, &references);
+    let request = build_api_request(
+        &prompt,
+        seed,
+        &input,
+        &references,
+        init_image.as_deref(),
+        &loras,
+    );
     let bytes = run_image_job(&client, &request, &progress).await?;
     let png = inspect_png(&bytes).ok_or(GenerationError::InvalidPng)?;
     let reference_paths = references
@@ -447,6 +500,126 @@ fn load_references(
     Ok(loaded)
 }
 
+fn load_edit_image(path_text: &str) -> Result<String, GenerationError> {
+    let path = Path::new(path_text);
+    if !path.is_absolute() {
+        return Err(GenerationError::InvalidInput(
+            "The edit image path must be absolute.".to_string(),
+        ));
+    }
+
+    let metadata = fs::metadata(path).map_err(|_| {
+        GenerationError::InvalidInput(format!("The image to edit could not be found: {path_text}"))
+    })?;
+    if !metadata.is_file() || metadata.len() > MAX_REFERENCE_BYTES {
+        return Err(GenerationError::InvalidInput(format!(
+            "The image to edit is not usable: {path_text}"
+        )));
+    }
+
+    let bytes = fs::read(path).map_err(|_| {
+        GenerationError::InvalidInput(format!("The image to edit could not be read: {path_text}"))
+    })?;
+    if !looks_like_image(&bytes) {
+        return Err(GenerationError::InvalidInput(format!(
+            "The image to edit is not a supported image: {path_text}"
+        )));
+    }
+
+    Ok(STANDARD.encode(bytes))
+}
+
+fn prepare_loras(
+    loras: &[GenerationLoraInput],
+    lora_dir: &Path,
+) -> Result<Vec<SdLora>, GenerationError> {
+    fs::create_dir_all(lora_dir).map_err(|_| {
+        GenerationError::InvalidInput(
+            "The LoRA folder couldn't be prepared in the models folder.".to_string(),
+        )
+    })?;
+
+    let mut validated = Vec::with_capacity(loras.len());
+
+    for lora in loras {
+        let path = Path::new(&lora.path);
+        let is_safetensors = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("safetensors"));
+
+        if !path.is_absolute() || !path.is_file() || !is_safetensors {
+            return Err(GenerationError::InvalidInput(format!(
+                "The LoRA file could not be found: {}",
+                lora.path
+            )));
+        }
+        if !lora.weight.is_finite() || !(-10.0..=10.0).contains(&lora.weight) {
+            return Err(GenerationError::InvalidInput(
+                "LoRA strength must be between -10 and 10.".to_string(),
+            ));
+        }
+
+        let staged_name = staged_lora_name(path);
+        let destination = lora_dir.join(&staged_name);
+        let source_metadata = fs::metadata(path).map_err(|_| {
+            GenerationError::InvalidInput(format!("The LoRA file couldn't be read: {}", lora.path))
+        })?;
+        let needs_copy = match fs::metadata(&destination) {
+            Ok(target) => {
+                target.len() != source_metadata.len()
+                    || match (source_metadata.modified(), target.modified()) {
+                        (Ok(source), Ok(target)) => source > target,
+                        _ => true,
+                    }
+            }
+            Err(_) => true,
+        };
+        if needs_copy {
+            fs::copy(path, &destination).map_err(|_| {
+                GenerationError::InvalidInput(format!(
+                    "The LoRA file couldn't be staged for the engine: {}",
+                    lora.path
+                ))
+            })?;
+        }
+
+        validated.push(SdLora {
+            path: staged_name,
+            multiplier: lora.weight,
+            is_high_noise: false,
+        });
+    }
+
+    Ok(validated)
+}
+
+fn staged_lora_name(source: &Path) -> String {
+    let canonical = fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
+    let hash = hex::encode(Sha256::digest(canonical.to_string_lossy().as_bytes()));
+    let raw_name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("lora.safetensors");
+    let stem = raw_name
+        .rsplit_once('.')
+        .map(|(stem, _)| stem)
+        .unwrap_or(raw_name);
+    let stem: String = stem
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .take(40)
+        .collect();
+    let stem = if stem.is_empty() { "lora" } else { &stem };
+    format!("pebble-{}-{stem}.safetensors", &hash[..16])
+}
+
 fn looks_like_image(bytes: &[u8]) -> bool {
     bytes.starts_with(&PNG_SIGNATURE)
         || bytes.starts_with(&[0xff, 0xd8, 0xff])
@@ -464,9 +637,24 @@ struct SdImageRequest {
     seed: i64,
     batch_count: u32,
     ref_images: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    init_image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mask_image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    strength: Option<f64>,
     sample_params: SdSampleParams,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    lora: Vec<SdLora>,
     output_format: &'static str,
     preview: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SdLora {
+    path: String,
+    multiplier: f64,
+    is_high_noise: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -488,6 +676,8 @@ fn build_api_request(
     seed: i64,
     input: &GenerateImageInput,
     references: &[LoadedReference],
+    init_image: Option<&str>,
+    loras: &[SdLora],
 ) -> SdImageRequest {
     let request_prompt = if input.is_rgba {
         format!(
@@ -509,6 +699,9 @@ fn build_api_request(
             .iter()
             .map(|reference| reference.data.clone())
             .collect(),
+        init_image: init_image.map(str::to_string),
+        mask_image: input.mask_image.clone(),
+        strength: input.mask_image.as_ref().map(|_| 1.0),
         sample_params: SdSampleParams {
             sample_method: sampling::SAMPLE_METHOD,
             sample_steps: sampling::steps(input.mode),
@@ -517,6 +710,7 @@ fn build_api_request(
                 txt_cfg: sampling::cfg_scale(input.mode),
             },
         },
+        lora: loras.to_vec(),
         output_format: "png",
         preview: "none",
     }
@@ -988,6 +1182,9 @@ mod tests {
             bin_id: None,
             parent_id: None,
             reference_paths: Vec::new(),
+            init_image_path: None,
+            mask_image: None,
+            loras: Vec::new(),
         }
     }
 
@@ -1012,7 +1209,7 @@ mod tests {
         turbo.is_rgba = true;
         turbo.width = 1344;
         turbo.height = 768;
-        let request = build_api_request("A pebble", 42, &turbo, &[]);
+        let request = build_api_request("A pebble", 42, &turbo, &[], None, &[]);
         let value = serde_json::to_value(&request).expect("request JSON");
 
         assert_eq!(value["seed"], 42);
@@ -1033,11 +1230,136 @@ mod tests {
         );
 
         let quality = generation_input(GenerationMode::Quality);
-        let request = build_api_request("A pebble", 7, &quality, &[]);
+        let request = build_api_request("A pebble", 7, &quality, &[], None, &[]);
         let value = serde_json::to_value(&request).expect("request JSON");
         assert_eq!(value["sample_params"]["sample_steps"], 40);
         assert_eq!(value["sample_params"]["guidance"]["txt_cfg"], 4.0);
         assert!(value["sample_params"].get("custom_sigmas").is_none());
+    }
+
+    #[test]
+    fn generated_edit_fields_deserialize_from_the_frontend_contract() {
+        let input: GenerateImageInput = serde_json::from_value(serde_json::json!({
+            "prompt": "Make the sky purple",
+            "mode": "quality",
+            "width": 1024,
+            "height": 1024,
+            "isRgba": true,
+            "referencePaths": ["/refs/a.png"],
+            "initImagePath": "/workspace/source.png",
+            "maskImage": "data:image/png;base64,AAAA",
+            "loras": [{ "path": "/loras/style.safetensors", "weight": 0.55 }]
+        }))
+        .expect("GenerateImageInput");
+
+        assert_eq!(input.prompt, "Make the sky purple");
+        assert_eq!(input.mode, GenerationMode::Quality);
+        assert!(input.is_rgba);
+        assert_eq!(input.seed, None);
+        assert_eq!(
+            input.init_image_path.as_deref(),
+            Some("/workspace/source.png")
+        );
+        assert_eq!(
+            input.mask_image.as_deref(),
+            Some("data:image/png;base64,AAAA")
+        );
+        assert_eq!(input.loras.len(), 1);
+        assert_eq!(input.loras[0].weight, 0.55);
+    }
+
+    #[test]
+    fn mask_edits_and_loras_use_structured_request_fields() {
+        let mut edit = generation_input(GenerationMode::Turbo);
+        edit.mask_image = Some("data:image/png;base64,AAAA".to_string());
+        let loras = vec![SdLora {
+            path: "pebble-3f8c21a0b5e647d9-storybook.safetensors".to_string(),
+            multiplier: 0.65,
+            is_high_noise: false,
+        }];
+
+        let request = build_api_request(
+            "Make the sky purple",
+            9,
+            &edit,
+            &[],
+            Some("aW1hZ2U="),
+            &loras,
+        );
+        let value = serde_json::to_value(&request).expect("request JSON");
+
+        assert_eq!(value["init_image"], "aW1hZ2U=");
+        assert_eq!(value["mask_image"], "data:image/png;base64,AAAA");
+        assert_eq!(value["strength"], 1.0);
+        assert_eq!(
+            value["lora"][0]["path"],
+            "pebble-3f8c21a0b5e647d9-storybook.safetensors"
+        );
+        assert_eq!(value["lora"][0]["multiplier"], 0.65);
+        assert_eq!(value["lora"][0]["is_high_noise"], false);
+    }
+
+    #[test]
+    fn loras_are_staged_for_the_engine_models_folder() {
+        let temporary = tempdir().expect("temporary directory");
+        let lora = temporary.path().join("style.safetensors");
+        fs::write(&lora, b"first lora body").expect("write lora file");
+        let lora_dir = temporary.path().join("models").join("loras");
+        let path = lora.to_string_lossy().into_owned();
+
+        let valid = prepare_loras(
+            &[GenerationLoraInput {
+                path: path.clone(),
+                weight: 0.8,
+            }],
+            &lora_dir,
+        )
+        .expect("valid lora");
+        assert_eq!(valid.len(), 1);
+        assert_eq!(valid[0].multiplier, 0.8);
+        assert!(Path::new(&valid[0].path).is_relative());
+        assert!(!valid[0].path.contains(['/', '\\']));
+        assert_eq!(
+            fs::read(lora_dir.join(&valid[0].path)).expect("staged lora"),
+            b"first lora body"
+        );
+
+        fs::write(&lora, b"a newer and longer lora body").expect("update lora file");
+        let refreshed = prepare_loras(
+            &[GenerationLoraInput {
+                path: path.clone(),
+                weight: 0.8,
+            }],
+            &lora_dir,
+        )
+        .expect("refreshed lora");
+        assert_eq!(refreshed[0].path, valid[0].path);
+        assert_eq!(
+            fs::read(lora_dir.join(&refreshed[0].path)).expect("updated staged lora"),
+            b"a newer and longer lora body"
+        );
+
+        let error = prepare_loras(
+            &[GenerationLoraInput {
+                path: path.clone(),
+                weight: 11.0,
+            }],
+            &lora_dir,
+        )
+        .expect_err("over-range strength");
+        assert!(matches!(error, GenerationError::InvalidInput(_)));
+
+        let text_file = temporary.path().join("style.bin");
+        fs::write(&text_file, b"not a lora").expect("write non-lora file");
+        let error = prepare_loras(
+            &[GenerationLoraInput {
+                path: text_file.to_string_lossy().into_owned(),
+                weight: 1.0,
+            }],
+            &lora_dir,
+        )
+        .expect_err("non-safetensors file");
+        assert!(matches!(error, GenerationError::InvalidInput(_)));
     }
 
     #[test]
@@ -1209,6 +1531,8 @@ mod tests {
             "A pebble",
             42,
             &generation_input(GenerationMode::Turbo),
+            &[],
+            None,
             &[],
         );
         let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
