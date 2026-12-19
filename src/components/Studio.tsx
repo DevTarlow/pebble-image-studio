@@ -4,17 +4,13 @@ import { useEngineStatus } from "../hooks/useEngineStatus";
 import { useAdvancedSettings } from "../hooks/useAdvancedSettings";
 import { useHardwareProbe } from "../hooks/useHardwareProbe";
 import { useImageGeneration } from "../hooks/useImageGeneration";
-import { useQualityModel } from "../hooks/useQualityModel";
 import {
   describeCommandFailure,
   type CommandFailure,
 } from "../lib/errors";
 import type { GenerateImageInput } from "../lib/generation";
-import type { HardwareReport, TierPolicy } from "../lib/hardware";
-import {
-  UNLOCKED_REFERENCE_LIMIT,
-  type AdvancedSettings,
-} from "../lib/advanced";
+import type { HardwareProfile, HardwareReport } from "../lib/hardware";
+import type { AdvancedSettings } from "../lib/advanced";
 import {
   aspectRatioById,
   aspectRatioForSize,
@@ -29,7 +25,6 @@ import {
   listGenerations,
   type Bin,
   type Generation,
-  type GenerationMode,
   type WorkspaceInfo,
 } from "../lib/workspace";
 import { BrushEditModal } from "./BrushEditModal";
@@ -95,7 +90,7 @@ export function Studio({
   }
 
   const report = hardware.state.report;
-  if (!report.supported || report.tier === null) {
+  if (!report.supported || report.profile === null) {
     return (
       <StudioShell>
         <div className="flex flex-1 items-center py-8">
@@ -124,7 +119,7 @@ export function Studio({
       workspace={workspace}
       modelsPath={modelsPath}
       report={report}
-      tier={report.tier}
+      profile={report.profile}
     />
   );
 }
@@ -133,12 +128,12 @@ function StudioWorkspace({
   workspace,
   modelsPath,
   report,
-  tier,
+  profile,
 }: {
   workspace: WorkspaceInfo;
   modelsPath: string;
   report: HardwareReport;
-  tier: TierPolicy;
+  profile: HardwareProfile;
 }) {
   const [bins, setBins] = useState<Bin[]>([]);
   const [activeBinId, setActiveBinId] = useState<number | null>(null);
@@ -155,7 +150,6 @@ function StudioWorkspace({
   const galleryScroll = useRef<HTMLElement>(null);
 
   const [prompt, setPrompt] = useState("");
-  const [mode, setMode] = useState<GenerationMode>("turbo");
   const [aspectRatio, setAspectRatio] = useState<AspectRatioId>("1:1");
   const [isRgba, setIsRgba] = useState(false);
   const [references, setReferences] = useState<string[]>([]);
@@ -170,20 +164,13 @@ function StudioWorkspace({
   const [confirmUnload, setConfirmUnload] = useState(false);
 
   const generation = useImageGeneration();
-  const quality = useQualityModel();
   const engine = useEngineStatus();
   const advanced = useAdvancedSettings();
   const generating = generation.state.status === "generating";
   const endpointActive = advanced.settings.endpointUrl !== null;
-  const qualityManaged = !endpointActive;
-  const referenceLimit = advanced.settings.unlockTenReferences
-    ? UNLOCKED_REFERENCE_LIMIT
-    : tier.maxReferences;
-
-  const qualityPending =
-    qualityManaged && mode === "quality" && quality.state.status !== "ready";
+  const referenceLimit = profile.maxReferences;
   const referenceLimitReached = references.length >= referenceLimit;
-  const brushDisabled = generating || qualityPending;
+  const brushDisabled = generating;
 
   useEffect(() => {
     if (!generating) {
@@ -195,16 +182,6 @@ function StudioWorkspace({
     }, 1200);
     return () => window.clearTimeout(timeout);
   }, [generating, engine.refresh]);
-
-  useEffect(() => {
-    if (
-      qualityManaged &&
-      mode === "quality" &&
-      quality.state.status === "idle"
-    ) {
-      void quality.ensure();
-    }
-  }, [qualityManaged, mode, quality.state.status]);
 
   async function refreshBins() {
     try {
@@ -268,23 +245,6 @@ function StudioWorkspace({
 
   function refreshGallery() {
     setGalleryVersion((current) => current + 1);
-  }
-
-  function selectMode(next: GenerationMode) {
-    if (generating) {
-      return;
-    }
-    if (mode !== next) {
-      generation.clearFailure();
-    }
-    setMode(next);
-    if (
-      next === "quality" &&
-      qualityManaged &&
-      quality.state.status !== "ready"
-    ) {
-      void quality.ensure();
-    }
   }
 
   function selectBin(binId: number | null) {
@@ -378,7 +338,6 @@ function StudioWorkspace({
     setIsRgba(target.isRgba);
     setSelectedGeneration(null);
     generation.clearFailure();
-    selectMode(target.mode);
   }
 
   function openBrush(target: Generation) {
@@ -408,17 +367,12 @@ function StudioWorkspace({
   }
 
   async function generateFromPrompt() {
-    if (
-      generating ||
-      prompt.trim().length === 0 ||
-      qualityPending
-    ) {
+    if (generating || prompt.trim().length === 0) {
       return;
     }
     const dimensions = aspectRatioById(aspectRatio);
     const input: GenerateImageInput = {
       prompt: prompt.trim(),
-      mode,
       width: dimensions.width,
       height: dimensions.height,
       isRgba,
@@ -457,17 +411,6 @@ function StudioWorkspace({
 
   function advancedSaved(next: AdvancedSettings) {
     advanced.apply(next);
-    const nextLimit = next.unlockTenReferences
-      ? UNLOCKED_REFERENCE_LIMIT
-      : tier.maxReferences;
-    if (references.length > nextLimit) {
-      setReferences(references.slice(0, nextLimit));
-      setReferenceNotice(
-        `The reference limit is now ${nextLimit}. Extra references were removed.`,
-      );
-    } else {
-      setReferenceNotice(null);
-    }
     if (next.endpointUrl !== null && loras.length > 0) {
       setLoras([]);
     }
@@ -545,11 +488,6 @@ function StudioWorkspace({
         loras={loras}
         onLorasChange={setLoras}
         lorasDisabled={endpointActive}
-        mode={mode}
-        onModeChange={selectMode}
-        qualityState={quality.state}
-        qualityManaged={qualityManaged}
-        onRetryQuality={() => void quality.ensure()}
         aspectRatio={aspectRatio}
         onAspectRatioChange={setAspectRatio}
         isRgba={isRgba}
@@ -581,7 +519,6 @@ function StudioWorkspace({
           key={brushSource.id}
           source={brushSource}
           workspacePath={workspace.path}
-          mode={mode}
           generationState={generation.state}
           generate={generation.generate}
           onClose={() => {
@@ -600,7 +537,7 @@ function StudioWorkspace({
           workspacePath={workspace.path}
           modelsPath={modelsPath}
           gpuName={report.gpu?.name ?? null}
-          tier={tier}
+          profile={profile}
           locked={generating}
           onClose={() => setSettingsOpen(false)}
           onBinsChanged={() => void refreshBins()}

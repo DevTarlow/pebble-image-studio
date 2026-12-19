@@ -8,8 +8,6 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 import type { ImageGenerationState } from "../hooks/useImageGeneration";
-import type { QualityModelState } from "../hooks/useQualityModel";
-import { formatBytes } from "../lib/format";
 import {
   ASPECT_RATIOS,
   fileNameFromPath,
@@ -17,9 +15,7 @@ import {
   type AspectRatioId,
   type LoraAttachment,
 } from "../lib/studio";
-import type { GenerationMode } from "../lib/workspace";
 import { GenerationStatus } from "./GenerationStatus";
-import { InlineError } from "./InlineError";
 
 const IMAGE_FILTER = {
   name: "Images",
@@ -84,71 +80,6 @@ function ReferenceChip({
   );
 }
 
-function QualityStrip({
-  state,
-  onRetry,
-}: {
-  state: QualityModelState;
-  onRetry: () => void;
-}) {
-  if (state.status === "failed") {
-    if (state.failure === null) {
-      return null;
-    }
-    return <InlineError failure={state.failure} onRetry={onRetry} />;
-  }
-
-  if (state.status === "checking") {
-    return (
-      <div
-        role="status"
-        className="rounded-2xl border border-stone-200/80 bg-stone-50/80 px-3.5 py-3 text-xs text-stone-600"
-      >
-        Checking the High Quality model…
-      </div>
-    );
-  }
-
-  if (state.status !== "downloading") {
-    return null;
-  }
-
-  const base = state.plan?.files.find((file) => file.role === "base") ?? null;
-  const pending = state.plan?.files.find((file) => file.status !== "ready") ?? null;
-  const deliverable =
-    base !== null && base.status !== "ready" ? base : (pending ?? base);
-  const activity = deliverable ? state.activity[deliverable.id] : undefined;
-  const total = deliverable?.sizeBytes ?? 0;
-  const done = activity?.downloadedBytes ?? deliverable?.availableBytes ?? 0;
-  const percent = total > 0 ? Math.min(100, Math.max(0, (done / total) * 100)) : 0;
-
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="rounded-2xl border border-stone-200/80 bg-stone-50/80 px-3.5 py-3"
-    >
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs font-medium text-stone-700">
-          Downloading the High Quality model
-        </p>
-        <span className="shrink-0 text-[11px] tabular-nums text-stone-500">
-          {formatBytes(done)} / {formatBytes(total)}
-        </span>
-      </div>
-      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-stone-200/80">
-        <div
-          className="h-full rounded-full bg-stone-700 transition-[width] duration-300"
-          style={{ width: `${percent}%` }}
-        />
-      </div>
-      <p className="mt-2 text-[11px] leading-4 text-stone-500">
-        One-time download. You can use the app while it finishes.
-      </p>
-    </div>
-  );
-}
-
 export function PromptBar({
   prompt,
   onPromptChange,
@@ -160,11 +91,6 @@ export function PromptBar({
   loras,
   onLorasChange,
   lorasDisabled,
-  mode,
-  onModeChange,
-  qualityState,
-  qualityManaged,
-  onRetryQuality,
   aspectRatio,
   onAspectRatioChange,
   isRgba,
@@ -183,11 +109,6 @@ export function PromptBar({
   loras: LoraAttachment[];
   onLorasChange: (loras: LoraAttachment[]) => void;
   lorasDisabled: boolean;
-  mode: GenerationMode;
-  onModeChange: (mode: GenerationMode) => void;
-  qualityState: QualityModelState;
-  qualityManaged: boolean;
-  onRetryQuality: () => void;
   aspectRatio: AspectRatioId;
   onAspectRatioChange: (ratio: AspectRatioId) => void;
   isRgba: boolean;
@@ -204,12 +125,6 @@ export function PromptBar({
 
   const generating = generationState.status === "generating";
   const atCap = references.length >= maxReferences;
-  const qualityPending =
-    qualityManaged && mode === "quality" && qualityState.status !== "ready";
-  const qualityWorking =
-    qualityManaged &&
-    (qualityState.status === "checking" ||
-      qualityState.status === "downloading");
 
   const addReferencesRef = useRef(onAddReferences);
   addReferencesRef.current = onAddReferences;
@@ -339,15 +254,8 @@ export function PromptBar({
     onLorasChange(loras.filter((lora) => lora.path !== path));
   }
 
-  const generateDisabled =
-    generating || !canGenerate || qualityPending;
-  const generateLabel = generating
-    ? "Generating…"
-    : qualityPending
-      ? qualityState.status === "failed"
-        ? "High Quality unavailable"
-        : "Preparing High Quality…"
-      : "Generate";
+  const generateDisabled = generating || !canGenerate;
+  const generateLabel = generating ? "Generating…" : "Generate";
 
   return (
     <footer className="relative z-20 shrink-0 border-t border-stone-200/70 bg-gradient-to-t from-[#ede5d6] via-[#f4eee2] to-[#f6f1e7] px-3 pb-4 pt-3 sm:px-5 sm:pb-5">
@@ -366,15 +274,6 @@ export function PromptBar({
           )}
 
           <div className="flex flex-col gap-3">
-            {qualityManaged &&
-              mode === "quality" &&
-              qualityState.status !== "ready" &&
-              qualityState.status !== "idle" && (
-                <QualityStrip
-                  state={qualityState}
-                  onRetry={onRetryQuality}
-                />
-              )}
             <GenerationStatus state={generationState} />
 
             <div className="flex flex-wrap items-center gap-2">
@@ -405,14 +304,17 @@ export function PromptBar({
                     role="tooltip"
                     className="pointer-events-none absolute bottom-full left-0 z-40 mb-2 w-64 rounded-2xl bg-stone-900 px-3 py-2 text-[11px] leading-4 text-stone-100 opacity-0 shadow-xl transition-opacity group-hover:opacity-100"
                   >
-                    This setup supports up to {maxReferences} reference images.
+                    {maxReferences === 1
+                      ? "This setup supports one reference image."
+                      : `This setup supports up to ${maxReferences} reference images.`}
                     Remove one before adding another.
                   </span>
                 )}
               </div>
               {references.length > 0 && (
                 <span className="text-[11px] tabular-nums text-stone-400">
-                  {references.length} / {maxReferences} references
+                  {references.length} / {maxReferences}{" "}
+                  {maxReferences === 1 ? "reference" : "references"}
                 </span>
               )}
             </div>
@@ -467,56 +369,6 @@ export function PromptBar({
                   </option>
                 ))}
               </select>
-
-              <div
-                className="flex h-9 items-center rounded-full border border-stone-300/80 bg-stone-100/70 p-0.5"
-                role="group"
-                aria-label="Generation quality"
-              >
-                <button
-                  type="button"
-                  disabled={generating}
-                  aria-pressed={mode === "turbo"}
-                  onClick={() => onModeChange("turbo")}
-                  className={`h-8 rounded-full px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 ${
-                    mode === "turbo"
-                      ? "bg-white text-stone-900 shadow-sm"
-                      : "text-stone-500 hover:text-stone-800"
-                  }`}
-                >
-                  Fast
-                </button>
-                <button
-                  type="button"
-                  disabled={generating}
-                  aria-pressed={mode === "quality"}
-                  onClick={() => onModeChange("quality")}
-                  title={
-                    qualityManaged
-                      ? "Uses the base model for finer detail. It downloads once on first use."
-                      : "Uses the longer sampling schedule for extra detail."
-                  }
-                  className={`relative h-8 rounded-full px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 ${
-                    mode === "quality"
-                      ? "bg-white text-stone-900 shadow-sm"
-                      : "text-stone-500 hover:text-stone-800"
-                  }`}
-                >
-                  High Quality
-                  {qualityManaged && qualityWorking && (
-                    <span
-                      aria-label="High Quality model preparing"
-                      className="absolute -right-0.5 -top-0.5 size-2 animate-pulse rounded-full bg-amber-500 motion-reduce:animate-none"
-                    />
-                  )}
-                  {qualityManaged && qualityState.status === "failed" && (
-                    <span
-                      aria-label="High Quality model download failed"
-                      className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-red-500"
-                    />
-                  )}
-                </button>
-              </div>
 
               <button
                 type="button"
@@ -651,11 +503,7 @@ export function PromptBar({
                   type="button"
                   disabled={generateDisabled}
                   onClick={onGenerate}
-                  title={
-                    qualityPending
-                      ? "The High Quality model is still being prepared."
-                      : "Generate an image (Ctrl or Cmd + Enter)"
-                  }
+                  title="Generate an image (Ctrl or Cmd + Enter)"
                   className="inline-flex h-10 min-w-32 items-center justify-center rounded-full bg-stone-900 px-5 text-sm font-medium text-stone-50 transition-colors hover:bg-stone-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-[#fffdf9] disabled:cursor-not-allowed disabled:bg-stone-400"
                 >
                   {generateLabel}

@@ -9,10 +9,9 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import type { ImageGenerationState } from "../hooks/useImageGeneration";
 import type { GenerateImageInput } from "../lib/generation";
 import {
-  generationModeLabel,
   joinPath,
 } from "../lib/studio";
-import type { Generation, GenerationMode } from "../lib/workspace";
+import type { Generation } from "../lib/workspace";
 import { GenerationStatus } from "./GenerationStatus";
 import { Modal } from "./Modal";
 
@@ -48,7 +47,6 @@ function paintSegment(
 export function BrushEditModal({
   source,
   workspacePath,
-  mode,
   generationState,
   generate,
   onClose,
@@ -56,7 +54,6 @@ export function BrushEditModal({
 }: {
   source: Generation;
   workspacePath: string;
-  mode: GenerationMode;
   generationState: ImageGenerationState;
   generate: (input: GenerateImageInput) => Promise<Generation | null>;
   onClose: () => void;
@@ -254,7 +251,6 @@ export function BrushEditModal({
 
     const result = await generate({
       prompt: instruction.trim(),
-      mode,
       width: source.width,
       height: source.height,
       isRgba: source.isRgba,
@@ -401,7 +397,6 @@ export function BrushEditModal({
                 ? "Mask ready. The rest of the image is preserved."
                 : "Paint with the brush to create the mask."}
             </p>
-            <p className="mt-1">Quality: {generationModeLabel(mode)}</p>
           </div>
 
           <GenerationStatus state={generationState} />

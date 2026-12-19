@@ -180,8 +180,9 @@ export function DownloadStep({
       <p className={EYEBROW}>Models</p>
       <h1 className={STEP_TITLE}>Download the models</h1>
       <p className={STEP_DESCRIPTION}>
-        One click downloads the Turbo model and its shared companions. Every
-        file is checked against its SHA-256 hash before it counts as ready.
+        One click downloads the Qwen-Image 2.1 Turbo pack and its shared
+        companions. Every file is checked against its SHA-256 hash before it
+        counts as ready.
       </p>
 
       <p className="mt-4 break-all font-mono text-[11px] leading-5 text-stone-500">
@@ -200,6 +201,24 @@ export function DownloadStep({
 
       {plan !== null && (
         <>
+          {plan.legacyFiles.length > 0 && (
+            <div className="mt-4 rounded-2xl border border-stone-200 bg-white/70 p-3.5 text-[11px] leading-5 text-stone-600">
+              <p className="font-medium text-stone-800">
+                Older model files are no longer used by this version:
+              </p>
+              <ul className="mt-1.5 space-y-1 font-mono text-[10px] text-stone-500">
+                {plan.legacyFiles.map((name) => (
+                  <li key={name} className="break-all">
+                    {name}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-1.5">
+                You can delete them yourself if you need the disk space. Pebble
+                does not remove model files automatically.
+              </p>
+            </div>
+          )}
           <div className="mt-6 rounded-2xl border border-stone-200 bg-stone-50/80 p-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <p className="text-sm font-medium text-stone-900">
@@ -216,8 +235,8 @@ export function DownloadStep({
             />
             <p className="mt-2 text-xs leading-5 text-stone-500">
               {allReady
-                ? "All required files are verified and ready for the studio."
-                : `This tier needs about ${formatBytes(totalBytes)} of disk space. Partial downloads are kept if Pebble closes.`}
+                ? "All required files are verified. Pebble will now load the pack and generate one small test image before setup finishes."
+                : `This profile needs about ${formatBytes(totalBytes)} of disk space. Partial downloads are kept if Pebble closes.`}
             </p>
           </div>
 
@@ -225,6 +244,12 @@ export function DownloadStep({
             <InlineError failure={downloadFailure} />
           )}
           {finishFailure !== null && <InlineError failure={finishFailure} />}
+          {finishing && (
+            <p role="status" className="mt-3 text-xs leading-5 text-stone-600">
+              Loading the model, encoding a prompt, and generating one small
+              test image. The first load can take a couple of minutes.
+            </p>
+          )}
 
           <ul className="mt-4 space-y-3">
             {files.map((file) => (
@@ -257,7 +282,7 @@ export function DownloadStep({
               disabled={busy}
               aria-busy={finishing}
             >
-              {finishing ? "Finishing..." : "Finish setup"}
+              {finishing ? "Checking engine..." : "Verify & finish"}
             </button>
           ) : (
             <button

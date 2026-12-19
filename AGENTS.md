@@ -3,37 +3,52 @@
 ## Project Overview
 `pebble-image-studio` is an open-source, local-first desktop image generation and editing studio built with **Tauri v2 (Rust)** and **Vite + React + TypeScript + Tailwind CSS**.
 
-It wraps a bundled `stable-diffusion.cpp` (`sd-server` CUDA) sidecar tuned for **Qwen-Image 2.1** on consumer NVIDIA GPUs (6 GB – 12 GB+ VRAM), with hard VRAM guardrails that always preserve **1–2 GB of desktop headroom** so users can keep using their PC normally while generating.
-
----
+It wraps a bundled `stable-diffusion.cpp` (`sd-server` CUDA) sidecar tuned for **Qwen-Image 2.1 Turbo** on one supported hardware profile: **NVIDIA GPUs with at least 12 GB of VRAM and PCs with at least 32 GB of system RAM**. It is not a broad hardware-compatibility matrix. The profile preserves desktop VRAM and RAM headroom so the PC stays usable while generating.
 
 ## Non-Negotiable Architecture Rules
 
-1. **VRAM Safety First**
-   - Always launch `sd-server` with `--auto-fit on`, `--max-vram <tier_cap>`, `--flash-attn auto` (or `--diffusion-fa`), and `--vae-tiling`.
-   - Enforce hardware tiers automatically from detected VRAM:
-     - **6 GB:** `--max-vram 4.5`–`5.0`, default `Q4_K`, max 2 ref images.
-     - **8 GB:** `--max-vram 6.0`–`6.5`, default `Q4_K`, max 4 ref images.
-     - **12–15 GB:** `--max-vram 9.5`–`10.0`, default `Q4_K`, max 6 ref images. A 12 GB card cannot hold the Q6 Turbo diffusion model plus the 8 B Qwen3-VL GGUF text encoder; Q6 OOMs during prompt encoding.
-     - **16 GB+:** `--max-vram 9.5`–`10.0`, default `Q6_K` (fallback `Q4_K`), max 6 ref images.
-   - Never silently remove VRAM caps. Overrides belong only in the hidden **Advanced** settings tab.
+1. **One Hardware Profile**
+   - Require at least **12 GiB of dedicated VRAM** and a PC advertised with **32 GB of system RAM** before model downloads and generation. The probe accepts 30 GiB of reported total RAM to allow for firmware reservations on 32 GB machines. Reject 6 GB and 8 GB cards. Cards with more than 12 GB run the same pack.
+   - Check live free VRAM before every engine launch. Refuse to start when less than 10 GiB is free: 2 GiB is reserved for the desktop and the remaining budget must hold the Q4 weights and diffusion working buffers. The launch budget is `min(profile cap or Advanced override, live free VRAM - 2 GiB)`. A manual cap below 8 GiB is allowed only as a diagnostic choice and may still fail. Never remove or silently widen a cap.
+   - `pebble-bench --allow-low-vram` may bypass the free-VRAM gate to measure a lower budget. That override belongs only in the developer benchmark; the studio must enforce the gate.
+   - Check available system RAM before starting the engine. The current guard requires at least 12 GiB available because the text encoder and offload path run in system RAM; tune this only from benchmark evidence.
+   - Keep the 8B Qwen3-VL text encoder on the CPU with `--backend te=cpu`. sd.cpp does not reliably release its GPU residency before the diffusion model loads, and a 12 GB card cannot hold both comfortably.
+   - Always launch with `--auto-fit on`, `--max-vram <launch_budget>`, `--flash-attn auto`, `--vae-tiling`, and `--offload-to-cpu`.
+   - The default profile cap is 10 GiB, the reference limit is 1, and the supported size presets are the ones in `src/lib/studio.ts`. One 1024×1024 reference already peaks near 11 GiB and takes about 66 s on the baseline; six references took 453 s, triggered engine VRAM-pressure warnings, and are not supported. Change these only after benchmark evidence and a qualification run.
+   - Do not expose more than one full-resolution reference without a measured reference-downscaling or token-budget design and a fresh qualification run.
+   - Manual cap overrides belong only in the hidden **Advanced** settings tab.
 
-2. **Sidecar Lifecycle**
+2. **One Model Pack**
+   - Ship one pinned pack: Qwen-Image 2.1 Turbo Q4_K_M diffusion, Qwen3-VL-8B Q4_K_M text encoder on the CPU, F16 vision projector, and BF16 VAE.
+   - Do not add a Q6, base, or “High Quality” model path without a new hardware qualification and a deliberate product decision. Older `quality` database rows remain readable for history only.
+   - Keep Turbo sampling locked to 8 steps, CFG 1.0, Euler, and the official sigmas unless a benchmark and quality review approve a change.
+   - Pin the `sd-server` release and CUDA runtime. “Release X or newer” is not a support policy. Every engine or model update must pass the qualification and benchmark checks again.
+
+3. **Sidecar Lifecycle**
    - Start `sd-server` lazily on first generation and keep it warm between runs.
-   - Auto-terminate `sd-server` after **5 minutes of idle** to release VRAM.
-   - Always wire the header **"Free VRAM"** pill to `unload_model()` for immediate teardown.
+   - Auto-terminate `sd-server` after **5 minutes of idle** to release memory.
+   - Always wire the header **“Free VRAM”** pill to `unload_model()` for immediate teardown.
    - Always kill the `sd-server` child process on Tauri app exit (`RunEvent::Exit`). Never leave orphaned GPU processes.
+   - Run a load-and-generate smoke test before onboarding completes. A machine that cannot load the pack and produce a small valid PNG must not be marked ready.
+   - Refuse to start when available RAM or free VRAM is below the guard. Do not take over the user's desktop memory or ignore swap risk.
 
-3. **Storage Separation**
-   - **Models Folder:** Defaults to OS app-data (`app_data_dir/models`), user-configurable during onboarding. All model URLs, filenames, and SHA-256 hashes must live in a single `models.json` manifest.
+4. **Storage Separation**
+   - **Models Folder:** Defaults to OS app-data (`app_data_dir/models`), user-configurable during onboarding. All model URLs, filenames, sizes, and SHA-256 hashes live in one `models.json` manifest.
    - **Workspace Folder:** User-selected folder containing real `.png` files (preserving RGBA alpha when Transparent PNG is enabled) and a local `studio.db` (SQLite via `rusqlite` bundled). Never trap user images inside opaque app-data blobs.
+   - Never delete old model files automatically when the supported pack changes. Tell users which files are no longer used and leave the cleanup decision to them.
 
-4. **Progressive Disclosure UI**
-   - Keep the main window clean and single-screen (BYOK Studio style): Header (Bins + VRAM/Free VRAM pill + Settings) → Masonry Gallery → Docked Bottom Prompt Bar.
-   - Default to **Qwen-Image-2.1-Turbo** (`8` steps, `CFG 1.0`, `Euler`, official Turbo `--sigmas`). Base model is an optional "High Quality / Slow" toggle downloaded on demand.
-   - Keep **Brush/Mask Edit** in a focused modal canvas, **`+ LoRA`** in a collapsible drawer, and **BYO Local Endpoint / 10-ref unlock / manual VRAM cap** in the hidden **Advanced** tab. Reveal that tab by clicking the version number five times in Settings. Do not turn the main screen into Automatic1111.
+5. **Progressive Disclosure UI**
+   - Keep the main window clean and single-screen: Header (Bins + VRAM/Free VRAM pill + Settings) → Masonry Gallery → Docked Bottom Prompt Bar.
+   - One model, no tier picker, no quantization picker, no Fast/High Quality toggle, and no 6/8 GB messaging.
+   - Keep **Brush/Mask Edit** in a focused modal canvas and **`+ LoRA`** in a collapsible drawer.
+   - Hidden **Advanced** controls are limited to the manual VRAM cap and a bring-your-own local `sd-server` endpoint. Reveal the tab by clicking the version number five times in Settings. Do not turn the main screen into Automatic1111.
+   - Unsupported hardware gets the exact 12 GB / 32 GB requirement and the failing check, not a degraded mode.
 
----
+6. **Performance And Quality Must Be Measured**
+   - Use the developer-only `pebble-bench` binary for speed and memory claims. It must use the real generation path, an isolated workspace, and the same pinned pack.
+   - Keep cold and warm runs separate. Compare fixed prompts and seeds. Reference and mask fixtures are synthetic, so they are evidence for memory and engine speed, not for image quality.
+   - Adopt a tuning change only when it is repeatable beyond run-to-run variation, preserves the guardrails, and does not visibly hurt output. Never trade desktop safety for a benchmark win.
+   - Hardware qualification on a physical 12 GB / 32 GB machine is a release gate. A successful compile or mock-backed test suite does not satisfy it.
 
 ## Repo Layout
 ```text
@@ -44,28 +59,40 @@ pebble-image-studio/
 │   └── App.tsx
 ├── src-tauri/            # Rust backend
 │   ├── src/
-│   │   ├── hardware.rs   # NVML / nvidia-smi probe & tier assignment
+│   │   ├── hardware.rs   # NVML / nvidia-smi probe, one profile, RAM/VRAM checks
 │   │   ├── downloader.rs # Resumable Range downloader + SHA-256 verification
-│   │   ├── sidecar.rs    # sd-server spawn, HTTP client, 5m idle timer, teardown
+│   │   ├── models.rs     # One pinned pack, disk checks, verified downloads
+│   │   ├── sidecar.rs    # sd-server spawn, HTTP client, idle timer, teardown
+│   │   ├── generation.rs # Generation path, smoke test, provider request
+│   │   ├── benchmark.rs  # Developer-only hardware benchmark harness
 │   │   ├── workspace.rs  # SQLite (studio.db) + PNG file I/O
 │   │   └── main.rs / lib.rs
-│   ├── models.json       # Centralized HF repos, filenames, and SHA-256 hashes
+│   ├── src/bin/pebble-bench.rs
+│   ├── models.json       # The pinned Q4 Turbo pack
 │   └── tauri.conf.json
 └── AGENTS.md
-Coding & Verification Standards
-Rust: Keep Tauri commands thin; put business logic in dedicated modules (hardware.rs, sidecar.rs, workspace.rs, downloader.rs). Never block the async runtime with long synchronous I/O. Return structured, user-friendly error messages (especially for missing CUDA drivers, OOM, or interrupted downloads).
+```
 
-Frontend: Strict TypeScript (noImplicitAny, no any leaks across Tauri IPC). Keep state minimal and predictable.
+## Coding And Verification Standards
+Rust: Keep Tauri commands thin; put business logic in dedicated modules (`hardware.rs`, `sidecar.rs`, `workspace.rs`, `downloader.rs`, `models.rs`, `generation.rs`). Never block the async runtime with long synchronous I/O. Return structured, user-friendly error messages (missing CUDA driver, OOM, insufficient RAM, insufficient disk, interrupted downloads).
+
+Frontend: Strict TypeScript (no `any` leaks across Tauri IPC). Keep state minimal and predictable.
 
 Verification before finishing any task:
 
-Frontend: npm run build (must pass TypeScript + Vite build cleanly).
+```bash
+npm run build
+cargo check --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml
+```
 
-Rust: cargo check --manifest-path src-tauri/Cargo.toml (and cargo test for unit-tested modules).
+Do not claim a phase is done until the builds, tests, and any required hardware qualification for that phase are done.
 
-Never claim a phase is done until both compile without errors.
+## Frontend & UI Standards
+- Always invoke and follow the `modern-web-guidance` skill (`.agents/skills/modern-web-guidance/`) whenever creating, modifying, or reviewing HTML, CSS, or frontend UI components; run its `search`/`retrieve` flow before writing ad-hoc UI code.
+- Prioritize native HTML/CSS platform capabilities, semantic markup, and built-in accessibility patterns (e.g. `<dialog>`, popover, landmarks, live regions) before adding custom JavaScript or third-party UI workarounds.
 
-Scope Guardrails (v1)
-In scope: NVIDIA CUDA (Windows & Linux), Qwen-Image 2.1 Turbo + Base, Text-to-Image, Multi-Reference Editing, Brush/Mask Edit, Transparent RGBA PNGs, LoRAs, Project Bins, Local SQLite + real PNGs, Resumable HF downloads, hidden Advanced BYO endpoint.
+## Scope Guardrails (v1)
+In scope: NVIDIA CUDA (Windows & Linux), 12 GB+ VRAM and 32 GB+ RAM, Qwen-Image 2.1 Turbo Q4_K_M, Text-to-Image, single-reference editing, Brush/Mask Edit, Transparent RGBA PNGs, LoRAs, Project Bins, Local SQLite + real PNGs, resumable HF downloads, one developer benchmark.
 
-Out of scope for v1: Video generation, AMD Vulkan / macOS Metal backends, cloud accounts/telemetry, built-in upscalers, or multi-model marketplaces.
+Out of scope for v1: 6/8 GB cards, more than one reference image, Q6 or base-model quality modes, AMD Vulkan / macOS Metal, video generation, cloud accounts/telemetry, a built-in upscaler, or a multi-model marketplace.

@@ -24,7 +24,6 @@ use crate::workspace::{
 
 const MAX_REFERENCE_BYTES: u64 = 64 * 1024 * 1024;
 const GIB: u64 = 1024 * 1024 * 1024;
-const UNLOCKED_REFERENCE_LIMIT: usize = 10;
 const MAX_JOB_DURATION: Duration = Duration::from_secs(60 * 60);
 const POLL_INTERVAL: Duration = Duration::from_millis(350);
 const MAX_CONSECUTIVE_NETWORK_FAILURES: u32 = 5;
@@ -37,7 +36,6 @@ static IMAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[serde(rename_all = "camelCase")]
 pub struct GenerateImageInput {
     pub prompt: String,
-    pub mode: GenerationMode,
     pub width: u32,
     pub height: u32,
     #[serde(default)]
@@ -117,6 +115,10 @@ pub enum GenerationError {
     HardwareProbe,
     #[error("This PC does not meet the current hardware requirements.")]
     HardwareUnsupported,
+    #[error("This PC doesn't have enough free system RAM to load the model.")]
+    InsufficientSystemRam,
+    #[error("We couldn't check available system RAM before starting the image engine.")]
+    SystemRamCheckFailed,
     #[error("{0}")]
     InvalidInput(String),
     #[error("This setup supports up to {max} reference images.")]
@@ -179,14 +181,22 @@ impl From<GenerationError> for CommandError {
                 "hardwareUnsupported",
                 Some("Review the hardware requirements in setup.".to_string()),
             ),
+            GenerationError::InsufficientSystemRam => (
+                "engineInsufficientRam",
+                Some(
+                    "Close memory-heavy applications, then try again. Pebble needs at least \
+                     12 GB of free system RAM before loading the model."
+                        .to_string(),
+                ),
+            ),
+            GenerationError::SystemRamCheckFailed => (
+                "engineRamCheckFailed",
+                Some("Close other applications and try starting the engine again.".to_string()),
+            ),
             GenerationError::InvalidInput(_) => ("invalidGenerationInput", None),
             GenerationError::TooManyReferences { .. } => (
                 "tooManyReferences",
-                Some(
-                    "Remove some reference images and try again. Advanced settings can unlock \
-                     more when there is enough VRAM."
-                        .to_string(),
-                ),
+                Some("Remove some reference images and try again.".to_string()),
             ),
             GenerationError::EngineRejected { status, message } => {
                 engine_failure_details(*status, message)
@@ -290,8 +300,8 @@ fn engine_failure_details(status: u16, message: &str) -> (&'static str, Option<S
         return (
             "outOfMemory",
             Some(
-                "Lower the image size, use a smaller VRAM tier, or close other GPU applications, \
-                 then try again."
+                "Lower the image size, remove some reference images, or close other GPU \
+                 applications, then try again."
                     .to_string(),
             ),
         );
@@ -334,11 +344,17 @@ fn effective_vram_cap_bytes(override_gib: Option<f64>, default_bytes: u64) -> u6
     }
 }
 
-fn effective_reference_limit(default_max: u8, unlock: bool) -> usize {
-    if unlock {
-        UNLOCKED_REFERENCE_LIMIT
+async fn require_engine_ram() -> Result<(), GenerationError> {
+    let available = spawn_blocking_generation(hardware::available_ram_bytes)
+        .await
+        .map_err(|_| GenerationError::SystemRamCheckFailed)?;
+
+    if hardware::engine_ram_is_available(available) {
+        Ok(())
+    } else if available.is_some() {
+        Err(GenerationError::InsufficientSystemRam)
     } else {
-        default_max as usize
+        Err(GenerationError::SystemRamCheckFailed)
     }
 }
 
@@ -425,7 +441,7 @@ where
     if !report.supported {
         return Err(GenerationError::HardwareUnsupported);
     }
-    let tier = report.tier.ok_or(GenerationError::HardwareUnsupported)?;
+    let profile = report.profile.ok_or(GenerationError::HardwareUnsupported)?;
 
     let settings_workspace = workspace.clone();
     let advanced = spawn_blocking_generation(move || settings_workspace.advanced_settings())
@@ -440,9 +456,8 @@ where
     }
 
     let tags = input.reference_paths.clone();
-    let max_references =
-        effective_reference_limit(tier.max_references, advanced.unlock_ten_references);
-    let vram_cap_bytes = effective_vram_cap_bytes(advanced.vram_cap_gib, tier.max_vram_bytes);
+    let max_references = profile.max_references as usize;
+    let vram_cap_bytes = effective_vram_cap_bytes(advanced.vram_cap_gib, profile.max_vram_bytes);
     let references =
         spawn_blocking_generation(move || load_references(&tags, max_references)).await??;
 
@@ -464,8 +479,6 @@ where
             .await?
             .map_err(GenerationError::Workspace)?;
 
-    let tier_quant = tier.turbo_quant.as_str();
-    let mode = input.mode;
     let _local_lease = if external {
         None
     } else {
@@ -486,6 +499,7 @@ where
     let (base_url, loras) = if let Some(endpoint) = external_endpoint {
         (endpoint, Vec::new())
     } else {
+        require_engine_ram().await?;
         let lora_dir = models_dir.join("loras");
         let lora_inputs = input.loras.clone();
         let lora_dir_for_prepare = lora_dir.clone();
@@ -493,12 +507,9 @@ where
             spawn_blocking_generation(move || prepare_loras(&lora_inputs, &lora_dir_for_prepare))
                 .await??;
         let models_for_lookup = models_dir.clone();
-        let model_files = spawn_blocking_generation(move || {
-            engine_model_files(&models_for_lookup, tier_quant, mode)
-        })
-        .await??;
+        let model_files =
+            spawn_blocking_generation(move || engine_model_files(&models_for_lookup)).await??;
         let launch_config = EngineLaunchConfig {
-            mode,
             models: model_files,
             lora_dir,
             max_vram_bytes: vram_cap_bytes,
@@ -548,6 +559,99 @@ where
         &reference_paths,
     )
     .await
+}
+
+/// Loads the installed pack, completes one small generation, and releases the
+/// engine. Onboarding only succeeds after this passes, so a machine that
+/// cannot run the model is not presented as ready.
+pub async fn smoke_test(
+    workspace: &WorkspaceManager,
+    sidecar: &SidecarManager,
+    gate: &GenerationGate,
+) -> Result<(), GenerationError> {
+    let _permit = gate.try_start().ok_or(GenerationError::Busy)?;
+
+    let report = tokio::task::spawn_blocking(hardware::probe)
+        .await
+        .map_err(|_| GenerationError::HardwareProbe)?;
+    if !report.supported {
+        return Err(GenerationError::HardwareUnsupported);
+    }
+    let profile = report.profile.ok_or(GenerationError::HardwareUnsupported)?;
+
+    let settings_workspace = workspace.clone();
+    let advanced = spawn_blocking_generation(move || settings_workspace.advanced_settings())
+        .await?
+        .map_err(GenerationError::Workspace)?;
+    let vram_cap_bytes = effective_vram_cap_bytes(advanced.vram_cap_gib, profile.max_vram_bytes);
+
+    let workspace_for_models = workspace.clone();
+    let models_dir = spawn_blocking_generation(move || workspace_for_models.models_directory())
+        .await?
+        .map_err(GenerationError::Workspace)?;
+    let lora_dir = models_dir.join("loras");
+    let models_for_lookup = models_dir.clone();
+    let model_files =
+        spawn_blocking_generation(move || engine_model_files(&models_for_lookup)).await??;
+    require_engine_ram().await?;
+
+    let launch_config = EngineLaunchConfig {
+        models: model_files,
+        lora_dir,
+        max_vram_bytes: vram_cap_bytes,
+    };
+
+    let outcome = async {
+        let _lease = sidecar.acquire_generation();
+        let log_marker = sidecar.log_marker();
+        let base_url = sidecar.ensure_running(launch_config).await?;
+        let client = SdClient::new(base_url)?;
+        let request = build_smoke_request();
+        let progress = |_event: GenerationProgressEvent| {};
+
+        let bytes = match run_image_job(&client, &request, &progress).await {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                let sidecar = sidecar.clone();
+                let diagnostic =
+                    spawn_blocking_generation(move || sidecar.failure_after(log_marker)).await?;
+                return Err(refine_engine_failure(error, diagnostic));
+            }
+        };
+
+        inspect_png(&bytes).ok_or(GenerationError::InvalidPng)?;
+        Ok::<(), GenerationError>(())
+    }
+    .await;
+
+    let _ = sidecar.unload_model().await;
+    outcome
+}
+
+fn build_smoke_request() -> SdImageRequest {
+    SdImageRequest {
+        prompt: "A small red circle on a plain white background.".to_string(),
+        negative_prompt: String::new(),
+        width: 512,
+        height: 512,
+        seed: 1,
+        batch_count: 1,
+        ref_images: Vec::new(),
+        init_image: None,
+        mask_image: None,
+        strength: None,
+        sample_params: SdSampleParams {
+            sample_method: sampling::SAMPLE_METHOD,
+            sample_steps: sampling::TURBO_STEPS,
+            custom_sigmas: Some(sampling::TURBO_SIGMAS.to_vec()),
+            guidance: SdGuidance {
+                txt_cfg: sampling::TURBO_CFG_SCALE,
+            },
+        },
+        lora: Vec::new(),
+        output_format: "png",
+        preview: "none",
+    }
 }
 
 #[derive(Debug)]
@@ -830,10 +934,10 @@ fn build_api_request(
         strength: input.mask_image.as_ref().map(|_| 1.0),
         sample_params: SdSampleParams {
             sample_method: sampling::SAMPLE_METHOD,
-            sample_steps: sampling::steps(input.mode),
-            custom_sigmas: sampling::custom_sigmas(input.mode),
+            sample_steps: sampling::TURBO_STEPS,
+            custom_sigmas: Some(sampling::TURBO_SIGMAS.to_vec()),
             guidance: SdGuidance {
-                txt_cfg: sampling::cfg_scale(input.mode),
+                txt_cfg: sampling::TURBO_CFG_SCALE,
             },
         },
         lora: loras.to_vec(),
@@ -1243,7 +1347,7 @@ async fn persist_generated_image(
     let new_generation = NewGeneration {
         filename,
         prompt: prompt.to_string(),
-        mode: input.mode,
+        mode: GenerationMode::Turbo,
         seed,
         width: png.width,
         height: png.height,
@@ -1297,10 +1401,9 @@ mod tests {
         bytes
     }
 
-    fn generation_input(mode: GenerationMode) -> GenerateImageInput {
+    fn generation_input() -> GenerateImageInput {
         GenerateImageInput {
             prompt: "A smooth pebble on a windowsill".to_string(),
-            mode,
             width: 1024,
             height: 1024,
             seed: Some(42),
@@ -1330,8 +1433,8 @@ mod tests {
     }
 
     #[test]
-    fn request_payload_locks_turbo_and_quality_sampling() {
-        let mut turbo = generation_input(GenerationMode::Turbo);
+    fn request_payload_locks_the_profile_sampling() {
+        let mut turbo = generation_input();
         turbo.is_rgba = true;
         turbo.width = 1344;
         turbo.height = 768;
@@ -1354,20 +1457,12 @@ mod tests {
             "This is an RGBA image with transparency. A pebble The image has alpha channel and the \
              background is transparent."
         );
-
-        let quality = generation_input(GenerationMode::Quality);
-        let request = build_api_request("A pebble", 7, &quality, &[], None, &[]);
-        let value = serde_json::to_value(&request).expect("request JSON");
-        assert_eq!(value["sample_params"]["sample_steps"], 40);
-        assert_eq!(value["sample_params"]["guidance"]["txt_cfg"], 4.0);
-        assert!(value["sample_params"].get("custom_sigmas").is_none());
     }
 
     #[test]
     fn generated_edit_fields_deserialize_from_the_frontend_contract() {
         let input: GenerateImageInput = serde_json::from_value(serde_json::json!({
             "prompt": "Make the sky purple",
-            "mode": "quality",
             "width": 1024,
             "height": 1024,
             "isRgba": true,
@@ -1379,7 +1474,6 @@ mod tests {
         .expect("GenerateImageInput");
 
         assert_eq!(input.prompt, "Make the sky purple");
-        assert_eq!(input.mode, GenerationMode::Quality);
         assert!(input.is_rgba);
         assert_eq!(input.seed, None);
         assert_eq!(
@@ -1395,21 +1489,16 @@ mod tests {
     }
 
     #[test]
-    fn advanced_vram_caps_override_the_tier_default_only_when_present() {
-        let tier_default = 4_831_838_208;
-        assert_eq!(effective_vram_cap_bytes(None, tier_default), tier_default);
+    fn advanced_vram_caps_override_the_profile_default_only_when_present() {
+        let profile_default = 4_831_838_208;
         assert_eq!(
-            effective_vram_cap_bytes(Some(6.5), tier_default),
+            effective_vram_cap_bytes(None, profile_default),
+            profile_default
+        );
+        assert_eq!(
+            effective_vram_cap_bytes(Some(6.5), profile_default),
             (6.5 * GIB as f64).round() as u64
         );
-    }
-
-    #[test]
-    fn the_reference_unlock_only_raises_the_limit_when_enabled() {
-        assert_eq!(effective_reference_limit(2, false), 2);
-        assert_eq!(effective_reference_limit(6, false), 6);
-        assert_eq!(effective_reference_limit(2, true), 10);
-        assert_eq!(effective_reference_limit(6, true), 10);
     }
 
     #[test]
@@ -1471,7 +1560,7 @@ mod tests {
 
     #[test]
     fn mask_edits_and_loras_use_structured_request_fields() {
-        let mut edit = generation_input(GenerationMode::Turbo);
+        let mut edit = generation_input();
         edit.mask_image = Some("data:image/png;base64,AAAA".to_string());
         let loras = vec![SdLora {
             path: "pebble-3f8c21a0b5e647d9-storybook.safetensors".to_string(),
@@ -1582,7 +1671,7 @@ mod tests {
         assert_eq!(loaded[0].path, first_text);
 
         let error = load_references(&[first_text.clone(), second_text.clone()], 1)
-            .expect_err("must respect the tier cap");
+            .expect_err("must respect the profile cap");
         assert!(matches!(
             error,
             GenerationError::TooManyReferences { max: 1 }
@@ -1728,14 +1817,7 @@ mod tests {
         let body = png_bytes(64, 64, 6);
         let server = TestServer::spawn(body.clone());
         let client = SdClient::new(server.base_url).expect("client");
-        let request = build_api_request(
-            "A pebble",
-            42,
-            &generation_input(GenerationMode::Turbo),
-            &[],
-            None,
-            &[],
-        );
+        let request = build_api_request("A pebble", 42, &generation_input(), &[], None, &[]);
         let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
         let updates_for_callback = Arc::clone(&updates);
         let progress = move |event: GenerationProgressEvent| {
@@ -1781,7 +1863,7 @@ mod tests {
 
         let bytes = png_bytes(1024, 768, 6);
         let png = inspect_png(&bytes).expect("PNG");
-        let input = generation_input(GenerationMode::Turbo);
+        let input = generation_input();
         let generation = persist_generated_image(
             &workspace,
             &workspace_root,

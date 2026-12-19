@@ -227,7 +227,7 @@ export function Lightbox({
               onClick={() => onBrushEdit(generation)}
               title={
                 brushDisabled
-                  ? "Brush edit is unavailable while the High Quality model is being prepared."
+                  ? "Wait for the current generation to finish."
                   : "Paint an area and describe a change"
               }
               className={SMALL_SECONDARY}

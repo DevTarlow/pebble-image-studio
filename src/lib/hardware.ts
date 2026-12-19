@@ -1,20 +1,21 @@
 import { invoke } from "@tauri-apps/api/core";
 
-export type HardwareTierId = "vram6" | "vram8" | "vram12Plus";
-export type TurboQuant = "Q4_K" | "Q6_K";
-export type BlockingCode = "noNvidiaGpu" | "insufficientVram";
+export type HardwareProfileId = "baseline12";
+export type BlockingCode =
+  | "noNvidiaGpu"
+  | "insufficientVram"
+  | "insufficientRam";
 
 export interface GpuInfo {
   name: string;
   vramBytes: number;
 }
 
-export interface TierPolicy {
-  id: HardwareTierId;
+export interface HardwareProfile {
+  id: HardwareProfileId;
   label: string;
   maxVramBytes: number;
   headroomBytes: number;
-  turboQuant: TurboQuant;
   maxReferences: number;
 }
 
@@ -27,7 +28,8 @@ export interface HardwareReport {
   supported: boolean;
   gpu: GpuInfo | null;
   ramBytes: number | null;
-  tier: TierPolicy | null;
+  availableRamBytes: number | null;
+  profile: HardwareProfile | null;
   blocking: BlockingReason | null;
 }
 

@@ -7,21 +7,26 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use sysinfo::Disks;
 
 use crate::downloader::{download_and_verify, verify_sha256, DownloadPhase, DownloadProgress};
 use crate::error::CommandError;
-use crate::workspace::GenerationMode;
 
 const MANIFEST_JSON: &str = include_str!("../models.json");
 const MANIFEST_SCHEMA_VERSION: u32 = 1;
 const VERIFIED_DIRECTORY: &str = ".pebble-verified";
 const HASH_CHARS: usize = 64;
+const DOWNLOAD_HEADROOM_BYTES: u64 = 1024 * 1024 * 1024;
+const RETIRED_FILE_NAMES: [&str; 3] = [
+    "qwen-image-2.1-turbo-Q6_K.gguf",
+    "qwen_image_2.1-Q4_K.gguf",
+    "qwen_image_2.1-Q6_K.gguf",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModelRole {
     Turbo,
-    Base,
     TextEncoder,
     Mmproj,
     Vae,
@@ -40,8 +45,6 @@ struct ModelSpec {
     size_bytes: u64,
     sha256: String,
     quant: String,
-    #[serde(default)]
-    tier_quant: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -76,8 +79,8 @@ pub struct PlannedModel {
 #[serde(rename_all = "camelCase")]
 pub struct ModelPlan {
     pub models_dir: String,
-    pub tier_quant: String,
     pub files: Vec<PlannedModel>,
+    pub legacy_files: Vec<String>,
     pub all_ready: bool,
 }
 
@@ -126,7 +129,17 @@ pub enum ModelsError {
     #[error("The model verification state is inconsistent.")]
     InvalidState,
     #[error("The required model files are not downloaded and verified yet.")]
-    NotReady { quality: bool },
+    NotReady,
+    #[error(
+        "The models need about {required_bytes} bytes of free disk space, but only \
+         {available_bytes} bytes are available."
+    )]
+    InsufficientDisk {
+        required_bytes: u64,
+        available_bytes: u64,
+    },
+    #[error("We couldn't check free disk space for the models folder.")]
+    DiskSpaceUnavailable,
 }
 
 impl From<std::io::Error> for ModelsError {
@@ -161,14 +174,29 @@ impl From<ModelsError> for CommandError {
                         .to_string(),
                 ),
             ),
-            ModelsError::NotReady { quality } => (
+            ModelsError::NotReady => (
                 "modelsNotReady",
-                Some(if *quality {
-                    "Download the High Quality model before using that mode.".to_string()
-                } else {
+                Some(
                     "Finish downloading and verifying the required models before generating."
-                        .to_string()
-                }),
+                        .to_string(),
+                ),
+            ),
+            ModelsError::InsufficientDisk {
+                required_bytes,
+                available_bytes,
+            } => (
+                "insufficientModelDiskSpace",
+                Some(format!(
+                    "Free at least {} in the models folder, then try again. Nothing was deleted.",
+                    format_bytes(required_bytes.saturating_sub(*available_bytes))
+                )),
+            ),
+            ModelsError::DiskSpaceUnavailable => (
+                "modelDiskCheckFailed",
+                Some(
+                    "Check that the models folder is available, then try the download again."
+                        .to_string(),
+                ),
             ),
             ModelsError::Download(download_error) => match download_error {
                 crate::downloader::DownloadError::ChecksumMismatch => (
@@ -298,24 +326,15 @@ fn validate_manifest(manifest: &Manifest) -> Result<(), ModelsError> {
         if !valid_sha256(&model.sha256) {
             return Err(manifest_error("invalid SHA-256"));
         }
-
-        if matches!(model.role, ModelRole::Turbo | ModelRole::Base)
-            && !matches!(model.tier_quant.as_deref(), Some("Q4_K" | "Q6_K"))
-        {
-            return Err(manifest_error("missing tier quantization"));
-        }
     }
 
-    for role in [ModelRole::Turbo, ModelRole::Base] {
-        // Q4 is the baseline for every supported tier. Q6 is optional because
-        // a 12 GB+ machine falls back to Q4 when Q6 isn't published.
-        if !manifest
-            .models
-            .iter()
-            .any(|model| model.role == role && model.tier_quant.as_deref() == Some("Q4_K"))
-        {
-            return Err(manifest_error("missing baseline diffusion model"));
-        }
+    let turbo: Vec<_> = manifest
+        .models
+        .iter()
+        .filter(|model| model.role == ModelRole::Turbo)
+        .collect();
+    if turbo.len() != 1 || turbo[0].quant != "Q4_K_M" {
+        return Err(manifest_error("expected one Q4_K_M Turbo diffusion model"));
     }
 
     for role in [ModelRole::TextEncoder, ModelRole::Mmproj, ModelRole::Vae] {
@@ -406,47 +425,22 @@ fn valid_remote_path(value: &str) -> bool {
         })
 }
 
-fn select_for_mode<'a>(
-    manifest: &'a Manifest,
-    tier_quant: &str,
-    mode: GenerationMode,
-) -> Result<Vec<&'a ModelSpec>, ModelsError> {
-    let diffusion_role = match mode {
-        GenerationMode::Turbo => ModelRole::Turbo,
-        GenerationMode::Quality => ModelRole::Base,
-    };
-    let diffusion = |role: ModelRole| -> Option<&ModelSpec> {
-        manifest
-            .models
-            .iter()
-            .find(|model| model.role == role && model.tier_quant.as_deref() == Some(tier_quant))
-            .or_else(|| {
-                if tier_quant == "Q6_K" {
-                    manifest.models.iter().find(|model| {
-                        model.role == role && model.tier_quant.as_deref() == Some("Q4_K")
-                    })
-                } else {
-                    None
-                }
-            })
-    };
-
-    let mut selected = Vec::new();
-    selected.push(
-        diffusion(diffusion_role)
-            .ok_or_else(|| manifest_error("no diffusion model matches the detected VRAM tier"))?,
-    );
-
-    for role in [ModelRole::TextEncoder, ModelRole::Mmproj, ModelRole::Vae] {
+fn select_pack(manifest: &Manifest) -> Result<Vec<&ModelSpec>, ModelsError> {
+    let mut selected = Vec::with_capacity(4);
+    for role in [
+        ModelRole::Turbo,
+        ModelRole::TextEncoder,
+        ModelRole::Mmproj,
+        ModelRole::Vae,
+    ] {
         selected.push(
             manifest
                 .models
                 .iter()
                 .find(|model| model.role == role)
-                .ok_or_else(|| manifest_error("a shared companion is missing"))?,
+                .ok_or_else(|| manifest_error("a required model file is missing"))?,
         );
     }
-
     Ok(selected)
 }
 
@@ -458,21 +452,15 @@ pub struct EngineModelFiles {
     pub vae: PathBuf,
 }
 
-/// Resolve the exact files the inference engine must load for a mode. Only
-/// files whose SHA-256 verification marker is still valid are accepted.
-pub fn engine_model_files(
-    models_dir: &Path,
-    tier_quant: &str,
-    mode: GenerationMode,
-) -> Result<EngineModelFiles, ModelsError> {
+/// Resolve the exact files the inference engine must load. Only files whose
+/// SHA-256 verification marker is still valid are accepted.
+pub fn engine_model_files(models_dir: &Path) -> Result<EngineModelFiles, ModelsError> {
     let manifest = load_manifest()?;
-    let selected = select_for_mode(&manifest, tier_quant, mode)?;
+    let selected = select_pack(&manifest)?;
 
     for spec in &selected {
         if inspect_file(models_dir, spec)?.0 != ModelFileState::Ready {
-            return Err(ModelsError::NotReady {
-                quality: mode == GenerationMode::Quality,
-            });
+            return Err(ModelsError::NotReady);
         }
     }
 
@@ -484,13 +472,9 @@ pub fn engine_model_files(
     })
 }
 
-pub fn build_plan_for_mode(
-    models_dir: &Path,
-    tier_quant: &str,
-    mode: GenerationMode,
-) -> Result<ModelPlan, ModelsError> {
+pub fn build_plan(models_dir: &Path) -> Result<ModelPlan, ModelsError> {
     let manifest = load_manifest()?;
-    let selected = select_for_mode(&manifest, tier_quant, mode)?;
+    let selected = select_pack(&manifest)?;
     let mut files = Vec::with_capacity(selected.len());
 
     for spec in selected {
@@ -509,10 +493,15 @@ pub fn build_plan_for_mode(
     let all_ready = files
         .iter()
         .all(|file| file.status == ModelFileState::Ready);
+    let legacy_files = RETIRED_FILE_NAMES
+        .iter()
+        .filter(|name| models_dir.join(name).is_file())
+        .map(|name| (*name).to_string())
+        .collect();
     Ok(ModelPlan {
         models_dir: models_dir.to_string_lossy().into_owned(),
-        tier_quant: tier_quant.to_string(),
         files,
+        legacy_files,
         all_ready,
     })
 }
@@ -602,21 +591,73 @@ pub fn build_http_client() -> Result<Client, ModelsError> {
         .map_err(|error| ModelsError::Download(crate::downloader::DownloadError::Request(error)))
 }
 
+fn required_download_bytes(models_dir: &Path, selected: &[&ModelSpec]) -> Result<u64, ModelsError> {
+    let mut required = DOWNLOAD_HEADROOM_BYTES;
+    for spec in selected {
+        let (status, available_bytes) = inspect_file(models_dir, spec)?;
+        let missing = match status {
+            ModelFileState::Ready | ModelFileState::Unverified => 0,
+            ModelFileState::Partial => spec.size_bytes.saturating_sub(available_bytes),
+            ModelFileState::Missing => spec.size_bytes,
+        };
+        required = required.saturating_add(missing);
+    }
+    Ok(required)
+}
+
+fn available_disk_space(models_dir: &Path) -> Option<u64> {
+    // dunce avoids Windows' `\\?\` canonical prefix, which would not match
+    // the drive-letter mount points returned by sysinfo.
+    let target = dunce::canonicalize(models_dir).ok()?;
+    let disks = Disks::new_with_refreshed_list().ok()?;
+
+    disks
+        .iter()
+        .filter(|disk| target.starts_with(disk.mount_point()))
+        .max_by_key(|disk| disk.mount_point().components().count())
+        .map(|disk| disk.available_space())
+}
+
+fn ensure_download_disk_space(
+    models_dir: &Path,
+    selected: &[&ModelSpec],
+) -> Result<(), ModelsError> {
+    let required_bytes = required_download_bytes(models_dir, selected)?;
+    let available_bytes =
+        available_disk_space(models_dir).ok_or(ModelsError::DiskSpaceUnavailable)?;
+
+    if available_bytes < required_bytes {
+        return Err(ModelsError::InsufficientDisk {
+            required_bytes,
+            available_bytes,
+        });
+    }
+    Ok(())
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    if bytes >= 1024 * 1024 * 1024 {
+        format!("{:.1} GB", bytes as f64 / GIB)
+    } else {
+        format!("{} MB", bytes / (1024 * 1024))
+    }
+}
+
 /// Runs the full required download set. Files already verified by a previous
 /// run are skipped; complete but unverified files are hashed before use.
 pub async fn download_required_models<F>(
     client: &Client,
     models_dir: &Path,
-    tier_quant: &str,
-    mode: GenerationMode,
     progress: F,
 ) -> Result<(), ModelsError>
 where
     F: Fn(ModelDownloadEvent) + Send + Sync,
 {
     let manifest = load_manifest()?;
-    let selected = select_for_mode(&manifest, tier_quant, mode)?;
+    let selected = select_pack(&manifest)?;
     fs::create_dir_all(models_dir)?;
+    ensure_download_disk_space(models_dir, &selected)?;
 
     for spec in selected {
         let (status, available_bytes) = inspect_file(models_dir, spec)?;
@@ -783,10 +824,9 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn the_bundled_manifest_is_valid_and_pins_all_required_files() {
+    fn the_bundled_manifest_pins_one_turbo_pack() {
         let manifest = load_manifest().expect("valid manifest");
-        let required =
-            select_for_mode(&manifest, "Q4_K", GenerationMode::Turbo).expect("Q4 required set");
+        let required = select_pack(&manifest).expect("required set");
 
         assert_eq!(
             required
@@ -800,29 +840,14 @@ mod tests {
                 "qwen_image_2.1_vae_bf16.safetensors",
             ]
         );
-
-        let high =
-            select_for_mode(&manifest, "Q6_K", GenerationMode::Turbo).expect("Q6 required set");
-        assert_eq!(high[0].file_name, "qwen-image-2.1-turbo-Q6_K.gguf");
-    }
-
-    #[test]
-    fn q6_falls_back_to_q4_when_the_q6_entry_is_missing() {
-        let mut manifest = load_manifest().expect("valid manifest");
-        let q6_name = select_for_mode(&manifest, "Q6_K", GenerationMode::Turbo).expect("Q6 model")
-            [0]
-        .file_name
-        .clone();
-        manifest
+        assert!(manifest
             .models
-            .retain(|model| model.id != "qwen-image-2.1-turbo-q6-k");
-        validate_manifest(&manifest).expect("Q6 is optional for the manifest");
-
-        let fallback = select_for_mode(&manifest, "Q6_K", GenerationMode::Turbo)
-            .expect("fallback to the Q4 model");
-
-        assert_eq!(fallback[0].file_name, "qwen-image-2.1-turbo-Q4_K_M.gguf");
-        assert_eq!(q6_name, "qwen-image-2.1-turbo-Q6_K.gguf");
+            .iter()
+            .all(|model| model.role != ModelRole::Turbo || model.quant == "Q4_K_M"));
+        assert!(!manifest
+            .models
+            .iter()
+            .any(|model| model.id.contains("q6") || model.id.contains("base")));
     }
 
     #[test]
@@ -838,6 +863,10 @@ mod tests {
         let mut manifest = load_manifest().expect("valid manifest");
         manifest.models[0].file_name = "../escape.gguf".to_string();
         assert!(validate_manifest(&manifest).is_err());
+
+        let mut manifest = load_manifest().expect("valid manifest");
+        manifest.models[0].quant = "Q6_K".to_string();
+        assert!(validate_manifest(&manifest).is_err());
     }
 
     #[test]
@@ -846,23 +875,56 @@ mod tests {
         let models_dir = temporary.path().join("models");
         fs::create_dir_all(&models_dir).expect("create models folder");
         let manifest = load_manifest().expect("valid manifest");
-        let required =
-            select_for_mode(&manifest, "Q4_K", GenerationMode::Turbo).expect("required files");
+        let required = select_pack(&manifest).expect("required files");
         let turbo = required[0];
         let encoder = required[1];
 
         fs::write(part_path_for(&models_dir, turbo), vec![0u8; 32]).expect("write partial file");
-
         fs::write(models_dir.join(&encoder.file_name), vec![0u8; 64])
             .expect("write unverified file");
 
-        let plan =
-            build_plan_for_mode(&models_dir, "Q4_K", GenerationMode::Turbo).expect("build plan");
+        let plan = build_plan(&models_dir).expect("build plan");
         assert_eq!(plan.files[0].status, ModelFileState::Partial);
         assert_eq!(plan.files[0].available_bytes, 32);
         assert_eq!(plan.files[1].status, ModelFileState::Unverified);
         assert_eq!(plan.files[2].status, ModelFileState::Missing);
         assert!(!plan.all_ready);
+    }
+
+    #[test]
+    fn missing_files_count_against_the_download_budget() {
+        let temporary = tempdir().expect("temporary directory");
+        let models_dir = temporary.path().join("models");
+        fs::create_dir_all(&models_dir).expect("create models folder");
+        let manifest = load_manifest().expect("valid manifest");
+        let required = select_pack(&manifest).expect("required files");
+        let total: u64 = required.iter().map(|spec| spec.size_bytes).sum();
+
+        assert_eq!(
+            required_download_bytes(&models_dir, &required).expect("required bytes"),
+            total + DOWNLOAD_HEADROOM_BYTES
+        );
+
+        let turbo = required[0];
+        let part = part_path_for(&models_dir, turbo);
+        fs::write(&part, vec![0u8; 1024]).expect("write partial file");
+        assert_eq!(
+            required_download_bytes(&models_dir, &required).expect("required bytes"),
+            total + DOWNLOAD_HEADROOM_BYTES - 1024
+        );
+    }
+
+    #[test]
+    fn plans_name_retired_files_without_deleting_them() {
+        let temporary = tempdir().expect("temporary directory");
+        let models_dir = temporary.path().join("models");
+        fs::create_dir_all(&models_dir).expect("create models folder");
+        let retired = models_dir.join(RETIRED_FILE_NAMES[0]);
+        fs::write(&retired, b"old model").expect("write retired file");
+
+        let plan = build_plan(&models_dir).expect("build plan");
+        assert_eq!(plan.legacy_files, vec![RETIRED_FILE_NAMES[0].to_string()]);
+        assert!(retired.is_file());
     }
 
     #[test]
@@ -881,8 +943,7 @@ mod tests {
             file_name: "test.gguf".to_string(),
             size_bytes: bytes.len() as u64,
             sha256: "b".repeat(64),
-            quant: "Q4_K".to_string(),
-            tier_quant: Some("Q4_K".to_string()),
+            quant: "Q4_K_M".to_string(),
         };
 
         let final_path = models_dir.join(&spec.file_name);
@@ -933,59 +994,12 @@ mod tests {
     }
 
     #[test]
-    fn engine_selection_switches_between_turbo_and_quality_models() {
-        let manifest = load_manifest().expect("valid manifest");
-        let turbo = select_for_mode(&manifest, "Q4_K", GenerationMode::Turbo).expect("Turbo model");
-        let quality =
-            select_for_mode(&manifest, "Q6_K", GenerationMode::Quality).expect("Quality model");
-
-        assert_eq!(turbo[0].role, ModelRole::Turbo);
-        assert_eq!(turbo[0].file_name, "qwen-image-2.1-turbo-Q4_K_M.gguf");
-        assert_eq!(quality[0].role, ModelRole::Base);
-        assert_eq!(quality[0].file_name, "qwen_image_2.1-Q6_K.gguf");
-        assert_eq!(quality[1].file_name, "Qwen3VL-8B-Instruct-Q4_K_M.gguf");
-        assert_eq!(quality[2].file_name, "mmproj-Qwen3VL-8B-Instruct-F16.gguf");
-        assert_eq!(quality[3].file_name, "qwen_image_2.1_vae_bf16.safetensors");
-    }
-
-    #[test]
     fn engine_refuses_unverified_model_sets() {
         let temporary = tempdir().expect("temporary directory");
         let models_dir = temporary.path().join("models");
         fs::create_dir_all(&models_dir).expect("create models folder");
 
-        let turbo = engine_model_files(&models_dir, "Q4_K", GenerationMode::Turbo)
-            .expect_err("missing Turbo files");
-        assert!(matches!(turbo, ModelsError::NotReady { quality: false }));
-
-        let quality = engine_model_files(&models_dir, "Q4_K", GenerationMode::Quality)
-            .expect_err("missing Quality files");
-        assert!(matches!(quality, ModelsError::NotReady { quality: true }));
-    }
-
-    #[test]
-    fn quality_plan_uses_the_base_model_and_shared_components() {
-        let temporary = tempdir().expect("temporary directory");
-        let models_dir = temporary.path().join("models");
-        fs::create_dir_all(&models_dir).expect("create models folder");
-
-        let plan = build_plan_for_mode(&models_dir, "Q4_K", GenerationMode::Quality)
-            .expect("quality plan");
-        let roles: Vec<ModelRole> = plan.files.iter().map(|file| file.role).collect();
-
-        assert_eq!(
-            roles,
-            vec![
-                ModelRole::Base,
-                ModelRole::TextEncoder,
-                ModelRole::Mmproj,
-                ModelRole::Vae
-            ]
-        );
-        assert!(!plan.all_ready);
-
-        let turbo =
-            build_plan_for_mode(&models_dir, "Q4_K", GenerationMode::Turbo).expect("Turbo plan");
-        assert_eq!(turbo.files[0].role, ModelRole::Turbo);
+        let error = engine_model_files(&models_dir).expect_err("missing pack");
+        assert!(matches!(error, ModelsError::NotReady));
     }
 }

@@ -45,7 +45,7 @@ export function isSupportedImagePath(path: string): boolean {
 }
 
 export function generationModeLabel(mode: GenerationMode): string {
-  return mode === "turbo" ? "Fast · Turbo" : "High Quality";
+  return mode === "turbo" ? "Turbo" : "Legacy · High Quality";
 }
 
 export function formatCreatedAt(value: string): string {

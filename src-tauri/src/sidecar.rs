@@ -14,12 +14,22 @@ use tokio::sync::Mutex as AsyncMutex;
 use crate::error::CommandError;
 use crate::models::EngineModelFiles;
 use crate::sampling;
-use crate::workspace::GenerationMode;
 
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+const GIB_BYTES: u64 = 1024 * 1024 * 1024;
+/// Covers the engine's CUDA context, libraries and compute workspaces so a
+/// launch budget never consumes the last free bytes on the device.
+const LAUNCH_VRAM_RESERVE_BYTES: u64 = 2 * GIB_BYTES;
+/// The Q4 Turbo pack needs more than the model weights: runtime buffers and
+/// the diffusion workspace also live in VRAM. Below this free amount, loading
+/// only ends in an OOM, so refuse before starting the engine.
+const MINIMUM_LAUNCH_FREE_VRAM_BYTES: u64 = 10 * GIB_BYTES;
+/// Developer-only escape hatch used by `pebble-bench` when characterizing the
+/// lowest safe budget. The studio never sets this.
+const ALLOW_LOW_VRAM_ENV: &str = "PEBBLE_ALLOW_LOW_VRAM";
 const STARTUP_LOG_TAIL_BYTES: u64 = 16 * 1024;
 const DIAGNOSTIC_LOG_LIMIT_BYTES: u64 = 64 * 1024;
 
@@ -43,6 +53,8 @@ pub enum SidecarError {
     StartTimeout,
     #[error("We couldn't reserve a local port for the image engine.")]
     NoPort,
+    #[error("There isn't enough free GPU memory to load the image model safely.")]
+    InsufficientVram,
 }
 
 impl From<SidecarError> for CommandError {
@@ -109,6 +121,14 @@ impl From<SidecarError> for CommandError {
                 "enginePortUnavailable",
                 Some("Close the app using that local port or try again.".to_string()),
             ),
+            SidecarError::InsufficientVram => (
+                "engineInsufficientVram",
+                Some(
+                    "Close other GPU-heavy applications, then try again. At least 10 GB of VRAM \
+                     must be free before Pebble can load the model with desktop headroom."
+                        .to_string(),
+                ),
+            ),
         };
 
         CommandError::new(code, error.to_string(), hint)
@@ -117,7 +137,6 @@ impl From<SidecarError> for CommandError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EngineLaunchConfig {
-    pub mode: GenerationMode,
     pub models: EngineModelFiles,
     pub lora_dir: PathBuf,
     pub max_vram_bytes: u64,
@@ -129,7 +148,6 @@ pub struct EngineStatus {
     pub running: bool,
     pub starting: bool,
     pub generating: bool,
-    pub mode: Option<GenerationMode>,
     pub idle_seconds: Option<u64>,
 }
 
@@ -206,7 +224,7 @@ impl SidecarManager {
             let mut state = self.lock_state();
             match state.running.as_mut() {
                 Some(engine) => match engine.child.try_wait() {
-                    Ok(None) => Some((engine.starting, engine.config.mode)),
+                    Ok(None) => Some(engine.starting),
                     _ => {
                         state.running = None;
                         None
@@ -218,9 +236,9 @@ impl SidecarManager {
 
         let activity = self.lock_activity();
         let generating = activity.active_generations > 0;
-        let (running, starting, mode) = match showing {
-            Some((starting, mode)) => (true, starting, Some(mode)),
-            None => (false, false, None),
+        let (running, starting) = match showing {
+            Some(starting) => (true, starting),
+            None => (false, false),
         };
         let idle_seconds = if running {
             Some(activity.last_used.elapsed().as_secs())
@@ -232,7 +250,6 @@ impl SidecarManager {
             running,
             starting,
             generating,
-            mode,
             idle_seconds,
         }
     }
@@ -271,7 +288,16 @@ impl SidecarManager {
             }
         }
 
-        let (child, base_url) = self.spawn_engine(&config)?;
+        let vram_budget_bytes = {
+            let free_vram = tokio::task::spawn_blocking(crate::hardware::free_vram_bytes)
+                .await
+                .ok()
+                .flatten();
+            let enforce_guard = std::env::var_os(ALLOW_LOW_VRAM_ENV).is_none();
+            launch_vram_budget(config.max_vram_bytes, free_vram, enforce_guard)
+                .ok_or(SidecarError::InsufficientVram)?
+        };
+        let (child, base_url) = self.spawn_engine(&config, vram_budget_bytes)?;
         {
             let mut state = self.lock_state();
             state.running = Some(RunningEngine {
@@ -416,7 +442,11 @@ impl SidecarManager {
         }
     }
 
-    fn spawn_engine(&self, config: &EngineLaunchConfig) -> Result<(Child, String), SidecarError> {
+    fn spawn_engine(
+        &self,
+        config: &EngineLaunchConfig,
+        vram_budget_bytes: u64,
+    ) -> Result<(Child, String), SidecarError> {
         let binary = self
             .inner
             .binary
@@ -424,7 +454,7 @@ impl SidecarManager {
             .filter(|path| path.is_file())
             .ok_or(SidecarError::EngineMissing)?;
         let port = free_local_port()?;
-        let args = engine_args(config, port);
+        let args = engine_args(config, port, vram_budget_bytes);
         let _ = std::fs::create_dir_all(&config.lora_dir);
 
         let mut command = Command::new(binary);
@@ -539,7 +569,7 @@ fn attach_log(command: &mut Command, log_path: Option<&Path>) {
     }
 }
 
-fn engine_args(config: &EngineLaunchConfig, port: u16) -> Vec<OsString> {
+fn engine_args(config: &EngineLaunchConfig, port: u16, vram_budget_bytes: u64) -> Vec<OsString> {
     let mut args: Vec<OsString> = Vec::new();
 
     add_flag(&mut args, "--listen-ip");
@@ -554,12 +584,18 @@ fn engine_args(config: &EngineLaunchConfig, port: u16) -> Vec<OsString> {
     args.push(config.models.text_encoder.as_os_str().to_os_string());
     add_flag(&mut args, "--llm_vision");
     args.push(config.models.mmproj.as_os_str().to_os_string());
+    // The 8B text encoder is the largest component, and sd.cpp keeps its GPU
+    // weights resident after prompt encoding instead of releasing them for the
+    // diffusion pass. Run it on the CPU; prompt encoding is one pass per prompt
+    // and the GPU VRAM stays available for the diffusion model.
+    add_flag(&mut args, "--backend");
+    add_flag(&mut args, "te=cpu");
     add_flag(&mut args, "--lora-model-dir");
     args.push(config.lora_dir.as_os_str().to_os_string());
     add_flag(&mut args, "--auto-fit");
     add_flag(&mut args, "on");
     add_flag(&mut args, "--max-vram");
-    add_flag(&mut args, &format_vram_gib(config.max_vram_bytes));
+    add_flag(&mut args, &format_vram_gib(vram_budget_bytes));
     add_flag(&mut args, "--flash-attn");
     add_flag(&mut args, "auto");
     add_flag(&mut args, "--vae-tiling");
@@ -567,17 +603,12 @@ fn engine_args(config: &EngineLaunchConfig, port: u16) -> Vec<OsString> {
     add_flag(&mut args, "--log-level");
     add_flag(&mut args, "info");
 
-    if let Some(preset) = sampling::sigma_preset(config.mode) {
-        add_flag(&mut args, "--sigmas");
-        add_flag(&mut args, preset);
-    }
+    add_flag(&mut args, "--sigmas");
+    add_flag(&mut args, sampling::TURBO_SIGMA_PRESET);
     add_flag(&mut args, "--steps");
-    add_flag(&mut args, &sampling::steps(config.mode).to_string());
+    add_flag(&mut args, &sampling::TURBO_STEPS.to_string());
     add_flag(&mut args, "--cfg-scale");
-    add_flag(
-        &mut args,
-        &format!("{:.1}", sampling::cfg_scale(config.mode)),
-    );
+    add_flag(&mut args, &format!("{:.1}", sampling::TURBO_CFG_SCALE));
     add_flag(&mut args, "--sampling-method");
     add_flag(&mut args, sampling::SAMPLE_METHOD);
 
@@ -660,20 +691,36 @@ fn classify_startup_log(log: &str) -> StartupFailure {
 
 fn format_vram_gib(bytes: u64) -> String {
     let gib = bytes as f64 / GIB;
-    if (gib - gib.round()).abs() < 0.0001 {
-        format!("{gib:.0}")
+    // Floor to 0.1 GiB so the printed argument never exceeds the byte budget.
+    let floored = (gib * 10.0).floor() / 10.0;
+    if (floored - floored.round()).abs() < 0.0001 {
+        format!("{floored:.0}")
     } else {
-        format!("{gib:.1}")
+        format!("{floored:.1}")
     }
+}
+
+fn launch_vram_budget(
+    configured_cap_bytes: u64,
+    free_vram_bytes: Option<u64>,
+    enforce_guard: bool,
+) -> Option<u64> {
+    let Some(free_vram) = free_vram_bytes else {
+        return Some(configured_cap_bytes);
+    };
+    if enforce_guard && free_vram < MINIMUM_LAUNCH_FREE_VRAM_BYTES {
+        return None;
+    }
+    let available = free_vram.saturating_sub(LAUNCH_VRAM_RESERVE_BYTES);
+    Some(configured_cap_bytes.min(available))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn test_config(mode: GenerationMode) -> EngineLaunchConfig {
+    fn test_config() -> EngineLaunchConfig {
         EngineLaunchConfig {
-            mode,
             models: EngineModelFiles {
                 diffusion_model: PathBuf::from("/models/turbo-q4.gguf"),
                 text_encoder: PathBuf::from("/models/text.gguf"),
@@ -686,7 +733,7 @@ mod tests {
     }
 
     fn args_as_strings(config: &EngineLaunchConfig, port: u16) -> Vec<String> {
-        engine_args(config, port)
+        engine_args(config, port, config.max_vram_bytes)
             .into_iter()
             .map(|value| value.to_string_lossy().into_owned())
             .collect()
@@ -699,7 +746,7 @@ mod tests {
 
     #[test]
     fn launch_arguments_always_carry_the_vram_guardrails() {
-        let args = args_as_strings(&test_config(GenerationMode::Turbo), 18473);
+        let args = args_as_strings(&test_config(), 18473);
 
         assert_eq!(
             value_after(&args, "--listen-ip").as_deref(),
@@ -711,6 +758,7 @@ mod tests {
         );
         assert_eq!(value_after(&args, "--auto-fit").as_deref(), Some("on"));
         assert_eq!(value_after(&args, "--max-vram").as_deref(), Some("4.5"));
+        assert_eq!(value_after(&args, "--backend").as_deref(), Some("te=cpu"));
         assert_eq!(value_after(&args, "--flash-attn").as_deref(), Some("auto"));
         assert!(args.iter().any(|value| value == "--vae-tiling"));
         assert!(args.iter().any(|value| value == "--offload-to-cpu"));
@@ -737,8 +785,8 @@ mod tests {
     }
 
     #[test]
-    fn turbo_uses_the_locked_schedule_and_quality_uses_the_base_schedule() {
-        let turbo = args_as_strings(&test_config(GenerationMode::Turbo), 1200);
+    fn turbo_uses_the_locked_schedule() {
+        let turbo = args_as_strings(&test_config(), 1200);
         assert_eq!(
             value_after(&turbo, "--sigmas").as_deref(),
             Some("qwen-image-2.1-turbo")
@@ -749,18 +797,61 @@ mod tests {
             value_after(&turbo, "--sampling-method").as_deref(),
             Some("euler")
         );
-
-        let quality = args_as_strings(&test_config(GenerationMode::Quality), 1200);
-        assert_eq!(value_after(&quality, "--sigmas"), None);
-        assert_eq!(value_after(&quality, "--steps").as_deref(), Some("40"));
-        assert_eq!(value_after(&quality, "--cfg-scale").as_deref(), Some("4.0"));
     }
 
     #[test]
-    fn formats_tier_caps_in_gib() {
+    fn formats_profile_caps_in_gib() {
         assert_eq!(format_vram_gib(4_831_838_208), "4.5");
         assert_eq!(format_vram_gib(6_442_450_944), "6");
         assert_eq!(format_vram_gib(10_737_418_240), "10");
+        assert_eq!(format_vram_gib(8_560_000_000), "7.9");
+    }
+
+    #[test]
+    fn launch_budget_follows_live_free_vram_below_the_configured_cap() {
+        let configured = 10 * GIB_BYTES;
+
+        // A contended 12 GB card: 10 GiB free minus the 2 GiB reserve.
+        assert_eq!(
+            launch_vram_budget(configured, Some(10 * GIB_BYTES), true),
+            Some(8 * GIB_BYTES)
+        );
+        // An idle 16 GB+ card keeps the profile cap.
+        assert_eq!(
+            launch_vram_budget(configured, Some(14 * GIB_BYTES), true),
+            Some(configured)
+        );
+        // A lower manual/profile cap is never widened.
+        assert_eq!(
+            launch_vram_budget(4_831_838_208, Some(14 * GIB_BYTES), true),
+            Some(4_831_838_208)
+        );
+    }
+
+    #[test]
+    fn launch_refuses_when_free_vram_cannot_cover_the_model_and_reserve() {
+        let configured = 10 * GIB_BYTES;
+
+        assert_eq!(launch_vram_budget(configured, Some(0), true), None);
+        assert_eq!(launch_vram_budget(configured, Some(GIB_BYTES), true), None);
+        assert_eq!(
+            launch_vram_budget(configured, Some(MINIMUM_LAUNCH_FREE_VRAM_BYTES - 1), true),
+            None
+        );
+        assert_eq!(
+            launch_vram_budget(configured, Some(MINIMUM_LAUNCH_FREE_VRAM_BYTES), true),
+            Some(8 * GIB_BYTES)
+        );
+        assert_eq!(launch_vram_budget(configured, None, true), Some(configured));
+    }
+
+    #[test]
+    fn developer_override_allows_characterizing_a_lower_vram_budget() {
+        let configured = 10 * GIB_BYTES;
+        assert_eq!(
+            launch_vram_budget(configured, Some(9 * GIB_BYTES), false),
+            Some(7 * GIB_BYTES)
+        );
     }
 
     #[test]
@@ -771,7 +862,6 @@ mod tests {
         assert!(!status.running);
         assert!(!status.starting);
         assert!(!status.generating);
-        assert_eq!(status.mode, None);
         assert_eq!(status.idle_seconds, None);
     }
 
@@ -825,7 +915,7 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
             Some(temporary.path().to_path_buf()),
             Duration::from_millis(150),
         );
-        let turbo = test_config(GenerationMode::Turbo);
+        let turbo = test_config();
 
         let first_url = manager
             .ensure_running(turbo.clone())
@@ -834,7 +924,6 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
         let status = manager.status();
         assert!(status.running);
         assert!(!status.starting);
-        assert_eq!(status.mode, Some(GenerationMode::Turbo));
 
         let second_url = manager
             .ensure_running(turbo.clone())
@@ -853,12 +942,13 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
             .ensure_running(turbo)
             .await
             .expect("engine restarts");
-        let quality_url = manager
-            .ensure_running(test_config(GenerationMode::Quality))
+        let mut changed = test_config();
+        changed.max_vram_bytes -= GIB_BYTES;
+        let changed_url = manager
+            .ensure_running(changed)
             .await
-            .expect("mode change restarts");
-        assert_ne!(turbo_url, quality_url);
-        assert_eq!(manager.status().mode, Some(GenerationMode::Quality));
+            .expect("configuration change restarts");
+        assert_ne!(turbo_url, changed_url);
 
         manager.unload_model().await.expect("unload");
         assert!(!manager.status().running);

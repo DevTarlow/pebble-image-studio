@@ -13,9 +13,11 @@ The app looks for the engine in this order:
 Large engine binaries are intentionally not checked into this repository.
 Release packaging must stage them here before running the Tauri build:
 
-This integration targets `stable-diffusion.cpp` release
-`master-1260-4aaf34b` (December 2026) or newer. Qwen-Image 2.1 support is
-required; older builds do not expose the reported server API and model flags.
+This integration is pinned to `stable-diffusion.cpp` release
+`master-1260-4aaf34b` (December 2026). Qwen-Image 2.1 support is required;
+older builds do not expose the reported server API and model flags. A newer
+engine is not supported automatically: run the studio and `pebble-bench`
+qualification before changing this pin.
 
 - **Windows x64 CUDA:** the official `sd-server` CUDA 12 archive plus the
   companion CUDA runtime archive from the
@@ -30,10 +32,10 @@ The app prepends this folder to the engine's library search path (`PATH` on
 Windows, `LD_LIBRARY_PATH` on Linux), so bundled CUDA and ggml libraries are
 found without changing system settings.
 
-The engine receives the tier guardrails on every launch:
+The engine receives the profile guardrails on every launch:
 
 ```text
---auto-fit on --max-vram <tier cap in GiB> --flash-attn auto --vae-tiling
+--auto-fit on --max-vram <profile cap in GiB> --flash-attn auto --vae-tiling --offload-to-cpu
 ```
 
 Attached LoRAs are staged into `<models folder>/loras` and the engine is launched

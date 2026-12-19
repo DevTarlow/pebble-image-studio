@@ -77,7 +77,7 @@ function GalleryCard({
             onClick={() => onBrushEdit(generation)}
             title={
               brushDisabled
-                ? "Brush edit is unavailable while the High Quality model is being prepared."
+                ? "Wait for the current generation to finish."
                 : "Paint an area and describe a change"
             }
             className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[10px] font-medium text-stone-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"

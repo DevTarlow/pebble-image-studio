@@ -110,8 +110,6 @@ pub struct AdvancedSettings {
     #[serde(default)]
     pub vram_cap_gib: Option<f64>,
     #[serde(default)]
-    pub unlock_ten_references: bool,
-    #[serde(default)]
     pub endpoint_url: Option<String>,
 }
 
@@ -136,7 +134,6 @@ impl AdvancedSettings {
 
         Ok(Self {
             vram_cap_gib,
-            unlock_ten_references: self.unlock_ten_references,
             endpoint_url,
         })
     }
@@ -2055,12 +2052,10 @@ mod tests {
             .manager
             .update_advanced_settings(AdvancedSettings {
                 vram_cap_gib: Some(6.25),
-                unlock_ten_references: true,
                 endpoint_url: Some("http://127.0.0.1:7860/sdcpp/v1/".to_string()),
             })
             .expect("save advanced settings");
         assert_eq!(saved.vram_cap_gib, Some(6.3));
-        assert!(saved.unlock_ten_references);
         assert_eq!(saved.endpoint_url.as_deref(), Some("http://127.0.0.1:7860"));
 
         let restored = WorkspaceManager::new(
@@ -2076,7 +2071,6 @@ mod tests {
 
         let value = serde_json::to_value(&saved).expect("serialized advanced settings");
         assert_eq!(value["vramCapGib"], 6.3);
-        assert_eq!(value["unlockTenReferences"], true);
         assert_eq!(value["endpointUrl"], "http://127.0.0.1:7860");
     }
 

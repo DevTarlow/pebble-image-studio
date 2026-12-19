@@ -33,8 +33,8 @@ export function HardwareStep({
           <div>
             <h1 className={STEP_TITLE}>Checking this PC&rsquo;s hardware</h1>
             <p className={STEP_DESCRIPTION}>
-              Looking for an NVIDIA GPU and enough VRAM to keep your desktop
-              responsive.
+              Looking for an NVIDIA GPU with at least 12 GB of VRAM and a PC
+              with at least 32 GB of system RAM.
             </p>
           </div>
         </div>
@@ -61,7 +61,7 @@ export function HardwareStep({
     return <UnsupportedHardware report={state.report} onRetry={onRetry} />;
   }
 
-  if (state.report.gpu === null || state.report.tier === null) {
+  if (state.report.gpu === null || state.report.profile === null) {
     return (
       <div role="alert">
         <StepEyebrow />
@@ -100,9 +100,9 @@ function SupportedHardware({
   onContinue: () => void;
 }) {
   const gpu = report.gpu;
-  const tier = report.tier;
+  const profile = report.profile;
 
-  if (gpu === null || tier === null) {
+  if (gpu === null || profile === null) {
     return null;
   }
 
@@ -111,8 +111,9 @@ function SupportedHardware({
       <StepEyebrow />
       <h1 className={STEP_TITLE}>Your hardware is ready.</h1>
       <p className={STEP_DESCRIPTION}>
-        We found an NVIDIA GPU with enough VRAM. A slice of it stays outside the
-        generation budget so your desktop keeps room to breathe.
+        We found an NVIDIA GPU with at least 12 GB of VRAM and enough system
+        RAM. A slice of VRAM stays outside the generation budget so your
+        desktop keeps room to breathe.
       </p>
 
       <dl className="mt-7 grid gap-px overflow-hidden rounded-2xl border border-stone-200 bg-stone-200 sm:grid-cols-2">
@@ -126,8 +127,15 @@ function SupportedHardware({
               : formatBytes(report.ramBytes)
           }
         />
-        <Stat label="Hardware tier" value={`${tier.label} tier`} />
-        <Stat label="Turbo model" value={tier.turboQuant} mono />
+        <Stat
+          label="Available RAM"
+          value={
+            report.availableRamBytes === null
+              ? "Unavailable"
+              : formatBytes(report.availableRamBytes)
+          }
+        />
+        <Stat label="Hardware profile" value={profile.label} />
       </dl>
 
       <div className="mt-5 flex gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/70 p-4">
@@ -147,11 +155,11 @@ function SupportedHardware({
         </span>
         <div>
           <p className="text-sm font-medium text-stone-900">
-            {formatBytes(tier.headroomBytes)} stays outside the generation
+            {formatBytes(profile.headroomBytes)} stays outside the generation
             budget
           </p>
           <p className="mt-1 text-xs leading-5 text-stone-600">
-            Generation is capped at {formatBytes(tier.maxVramBytes)}, so your
+            Generation is capped at {formatBytes(profile.maxVramBytes)}, so your
             desktop keeps room to stay responsive while images render.
           </p>
         </div>
@@ -192,9 +200,9 @@ function UnsupportedHardware({
         </p>
         <ul className="mt-3 space-y-2.5 text-sm text-stone-600">
           <Requirement>An NVIDIA GPU with a working driver</Requirement>
-          <Requirement>At least 6 GB of VRAM</Requirement>
+          <Requirement>At least 12 GB of VRAM</Requirement>
+          <Requirement>At least 32 GB of system RAM</Requirement>
           <Requirement>Windows or Linux</Requirement>
-          <Requirement>16 GB or more of system RAM is recommended</Requirement>
         </ul>
       </div>
 

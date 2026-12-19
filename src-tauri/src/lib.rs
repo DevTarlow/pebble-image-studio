@@ -1,3 +1,4 @@
+pub mod benchmark;
 mod downloader;
 mod error;
 mod generation;
@@ -19,7 +20,7 @@ use sidecar::{EngineStatus, SidecarManager, IDLE_TIMEOUT};
 use tauri::{AppHandle, Emitter, Manager, State};
 use workspace::{
     normalize_endpoint_url, AdvancedSettings, Bin, DeleteGenerationInput, DeleteGenerationResult,
-    Generation, GenerationChanges, GenerationMode, ListGenerations, NewGeneration, WorkspaceError,
+    Generation, GenerationChanges, ListGenerations, NewGeneration, WorkspaceError,
     WorkspaceManager, WorkspaceSnapshot,
 };
 
@@ -54,35 +55,34 @@ where
         .map_err(CommandError::from)
 }
 
-async fn detected_model_tier() -> Result<&'static str, CommandError> {
+async fn require_supported_hardware() -> Result<HardwareReport, CommandError> {
     let report = tauri::async_runtime::spawn_blocking(hardware::probe)
         .await
         .map_err(|_| CommandError::probe_failed())?;
 
-    match report.tier {
-        Some(tier) if report.supported => Ok(tier.turbo_quant.as_str()),
-        _ => Err(CommandError::new(
+    if report.supported {
+        Ok(report)
+    } else {
+        Err(CommandError::new(
             "hardwareUnsupported",
-            "This PC doesn't meet the hardware requirements for downloading models.",
-            Some("Review the hardware requirements before downloading models.".to_string()),
-        )),
+            "This PC doesn't meet the 12 GB VRAM and 32 GB RAM requirements.",
+            Some(
+                "Review the hardware requirements in setup before downloading models.".to_string(),
+            ),
+        ))
     }
 }
 
-async fn model_plan_for_mode(
-    workspace: WorkspaceManager,
-    mode: GenerationMode,
-) -> Result<ModelPlan, CommandError> {
-    let tier_quant = detected_model_tier().await?;
+async fn model_plan_for_current_pc(workspace: WorkspaceManager) -> Result<ModelPlan, CommandError> {
+    require_supported_hardware().await?;
     let models_dir = run_workspace_task(move || workspace.models_directory()).await?;
-    run_models_task(move || models::build_plan_for_mode(&models_dir, tier_quant, mode)).await
+    run_models_task(move || models::build_plan(&models_dir)).await
 }
 
 async fn download_model_set(
     app: AppHandle,
     workspace: WorkspaceManager,
     gate: ModelDownloadGate,
-    mode: GenerationMode,
 ) -> Result<ModelPlan, CommandError> {
     let Some(_permit) = gate.try_start() else {
         return Err(CommandError::new(
@@ -92,7 +92,7 @@ async fn download_model_set(
         ));
     };
 
-    let tier_quant = detected_model_tier().await?;
+    require_supported_hardware().await?;
     let models_dir = run_workspace_task(move || workspace.models_directory()).await?;
     let client = models::build_http_client().map_err(CommandError::from)?;
     let event_app = app.clone();
@@ -100,12 +100,12 @@ async fn download_model_set(
         let _ = event_app.emit("model-download", event);
     };
 
-    models::download_required_models(&client, &models_dir, tier_quant, mode, progress)
+    models::download_required_models(&client, &models_dir, progress)
         .await
         .map_err(CommandError::from)?;
 
     let plan_dir = models_dir.clone();
-    run_models_task(move || models::build_plan_for_mode(&plan_dir, tier_quant, mode)).await
+    run_models_task(move || models::build_plan(&plan_dir)).await
 }
 
 fn allow_workspace_scope(
@@ -320,16 +320,7 @@ async fn set_models_folder(
 #[tauri::command]
 async fn get_model_plan(workspace: State<'_, WorkspaceManager>) -> Result<ModelPlan, CommandError> {
     let workspace = workspace.inner().clone();
-    model_plan_for_mode(workspace, GenerationMode::Turbo).await
-}
-
-#[tauri::command]
-async fn get_model_plan_for_mode(
-    mode: GenerationMode,
-    workspace: State<'_, WorkspaceManager>,
-) -> Result<ModelPlan, CommandError> {
-    let workspace = workspace.inner().clone();
-    model_plan_for_mode(workspace, mode).await
+    model_plan_for_current_pc(workspace).await
 }
 
 #[tauri::command]
@@ -340,28 +331,20 @@ async fn download_models(
 ) -> Result<ModelPlan, CommandError> {
     let workspace = workspace.inner().clone();
     let gate = gate.inner().clone();
-    download_model_set(app, workspace, gate, GenerationMode::Turbo).await
-}
-
-#[tauri::command]
-async fn download_models_for_mode(
-    mode: GenerationMode,
-    app: AppHandle,
-    workspace: State<'_, WorkspaceManager>,
-    gate: State<'_, ModelDownloadGate>,
-) -> Result<ModelPlan, CommandError> {
-    let workspace = workspace.inner().clone();
-    let gate = gate.inner().clone();
-    download_model_set(app, workspace, gate, mode).await
+    download_model_set(app, workspace, gate).await
 }
 
 #[tauri::command]
 async fn complete_onboarding(
     workspace: State<'_, WorkspaceManager>,
+    sidecar: State<'_, SidecarManager>,
+    gate: State<'_, GenerationGate>,
 ) -> Result<WorkspaceSnapshot, CommandError> {
     let workspace = workspace.inner().clone();
+    let sidecar = sidecar.inner().clone();
+    let gate = gate.inner().clone();
     let workspace_for_plan = workspace.clone();
-    let plan = model_plan_for_mode(workspace_for_plan, GenerationMode::Turbo).await?;
+    let plan = model_plan_for_current_pc(workspace_for_plan).await?;
 
     if !plan.all_ready {
         return Err(CommandError::new(
@@ -370,6 +353,10 @@ async fn complete_onboarding(
             Some("Finish downloading and verifying the models before continuing.".to_string()),
         ));
     }
+
+    generation::smoke_test(&workspace, &sidecar, &gate)
+        .await
+        .map_err(CommandError::from)?;
 
     run_workspace_task(move || workspace.complete_onboarding()).await
 }
@@ -579,9 +566,7 @@ pub fn run() {
             delete_generation,
             set_models_folder,
             get_model_plan,
-            get_model_plan_for_mode,
             download_models,
-            download_models_for_mode,
             complete_onboarding,
             generate_image,
             unload_model,

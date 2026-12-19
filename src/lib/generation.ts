@@ -1,11 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-import type { Generation, GenerationMode } from "./workspace";
+import type { Generation } from "./workspace";
 
 export interface GenerateImageInput {
   prompt: string;
-  mode: GenerationMode;
   width: number;
   height: number;
   seed?: number | null;
@@ -39,7 +38,6 @@ export interface EngineStatus {
   running: boolean;
   starting: boolean;
   generating: boolean;
-  mode: GenerationMode | null;
   idleSeconds: number | null;
 }
 
@@ -48,7 +46,6 @@ export async function generateImage(
 ): Promise<Generation> {
   const payload: GenerateImageInput = {
     prompt: input.prompt,
-    mode: input.mode,
     width: input.width,
     height: input.height,
   };

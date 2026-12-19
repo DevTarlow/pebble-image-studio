@@ -2300,9 +2300,11 @@ name = "pebble-image-studio"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "dunce",
  "futures-util",
  "hex",
  "nvml-wrapper",
+ "png",
  "reqwest",
  "rusqlite",
  "serde",

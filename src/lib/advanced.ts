@@ -2,17 +2,14 @@ import { invoke } from "@tauri-apps/api/core";
 
 export const MIN_VRAM_CAP_GIB = 2;
 export const MAX_VRAM_CAP_GIB = 24;
-export const UNLOCKED_REFERENCE_LIMIT = 10;
 
 export interface AdvancedSettings {
   vramCapGib: number | null;
-  unlockTenReferences: boolean;
   endpointUrl: string | null;
 }
 
 export const DEFAULT_ADVANCED_SETTINGS: AdvancedSettings = {
   vramCapGib: null,
-  unlockTenReferences: false,
   endpointUrl: null,
 };
 

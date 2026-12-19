@@ -16,3 +16,7 @@ src-tauri/engine/*
 
 .DS_Store
 Thumbs.db
+
+# Local hardware benchmark reports and images
+pebble-benchmark-*/
+pebble-benchmark/

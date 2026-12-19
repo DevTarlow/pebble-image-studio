@@ -5,7 +5,6 @@ import {
   MAX_VRAM_CAP_GIB,
   MIN_VRAM_CAP_GIB,
   testEndpoint,
-  UNLOCKED_REFERENCE_LIMIT,
   updateAdvancedSettings,
   type AdvancedSettings,
 } from "../lib/advanced";
@@ -13,7 +12,8 @@ import {
   describeCommandFailure,
   type CommandFailure,
 } from "../lib/errors";
-import type { TierPolicy } from "../lib/hardware";
+import type { HardwareProfile } from "../lib/hardware";
+import { getModelPlan, type ModelPlan } from "../lib/models";
 import {
   deleteBin,
   listBins,
@@ -248,21 +248,20 @@ function formatGiB(value: number): string {
 
 function AdvancedSettingsForm({
   initial,
-  tier,
+  profile,
   locked,
   onSaved,
 }: {
   initial: AdvancedSettings;
-  tier: TierPolicy;
+  profile: HardwareProfile;
   locked: boolean;
   onSaved: (settings: AdvancedSettings) => void;
 }) {
-  const defaultCap = bytesToGiB(tier.maxVramBytes);
+  const defaultCap = bytesToGiB(profile.maxVramBytes);
   const [overrideVram, setOverrideVram] = useState(initial.vramCapGib !== null);
   const [vramValue, setVramValue] = useState(
     String(initial.vramCapGib ?? defaultCap),
   );
-  const [unlockTen, setUnlockTen] = useState(initial.unlockTenReferences);
   const [useEndpoint, setUseEndpoint] = useState(initial.endpointUrl !== null);
   const [endpoint, setEndpoint] = useState(initial.endpointUrl ?? "");
   const [saving, setSaving] = useState(false);
@@ -325,7 +324,6 @@ function AdvancedSettingsForm({
 
     const next: AdvancedSettings = {
       vramCapGib: overrideVram ? vramNumber : null,
-      unlockTenReferences: unlockTen,
       endpointUrl: useEndpoint ? endpointValue : null,
     };
 
@@ -334,7 +332,6 @@ function AdvancedSettingsForm({
       const normalized = await updateAdvancedSettings(next);
       setOverrideVram(normalized.vramCapGib !== null);
       setVramValue(String(normalized.vramCapGib ?? defaultCap));
-      setUnlockTen(normalized.unlockTenReferences);
       setUseEndpoint(normalized.endpointUrl !== null);
       setEndpoint(normalized.endpointUrl ?? "");
       setSaved(true);
@@ -349,7 +346,6 @@ function AdvancedSettingsForm({
   function resetDefaults() {
     setOverrideVram(false);
     setVramValue(String(defaultCap));
-    setUnlockTen(false);
     setUseEndpoint(false);
     setEndpoint("");
     setSaved(false);
@@ -377,8 +373,9 @@ function AdvancedSettingsForm({
           VRAM cap
         </h3>
         <p className="mt-1 text-xs leading-5 text-stone-500">
-          Automatic tier cap: {formatGiB(defaultCap)} GiB. The limit stays
-          enforced on every launch; this only replaces the number.
+          Automatic profile cap: {formatGiB(defaultCap)} GiB. The limit stays
+          enforced on every launch; this replaces the number. If free VRAM is
+          low, the engine also starts below the cap with a 2 GiB safety reserve.
         </p>
         <label className="mt-3 flex items-start gap-2.5 text-xs text-stone-700">
           <input
@@ -413,7 +410,7 @@ function AdvancedSettingsForm({
             </label>
             {vramValid && vramNumber > defaultCap && (
               <p className="mt-2 text-[11px] leading-4 text-amber-800">
-                This is above the {formatGiB(defaultCap)} GiB tier default and
+                This is above the {formatGiB(defaultCap)} GiB profile default and
                 leaves less desktop headroom.
               </p>
             )}
@@ -421,32 +418,6 @@ function AdvancedSettingsForm({
         )}
         <p className="mt-2 text-[11px] leading-4 text-stone-400">
           The new cap applies the next time the built-in engine starts.
-        </p>
-      </section>
-
-      <section className="border-t border-stone-200/70 pt-6">
-        <h3 className="font-serif text-xl font-medium tracking-tight text-stone-950">
-          Reference images
-        </h3>
-        <label className="mt-3 flex items-start gap-2.5 text-xs text-stone-700">
-          <input
-            type="checkbox"
-            checked={unlockTen}
-            disabled={locked || saving}
-            onChange={(event) => {
-              setUnlockTen(event.target.checked);
-              markDirty();
-            }}
-            className="mt-0.5 accent-amber-700"
-          />
-          <span>
-            Unlock up to {UNLOCKED_REFERENCE_LIMIT} reference images
-          </span>
-        </label>
-        <p className="mt-2 text-[11px] leading-5 text-stone-500">
-          This tier normally allows {tier.maxReferences} references. The extra
-          images give the model more context but consume more VRAM and can
-          trigger out-of-memory errors.
         </p>
       </section>
 
@@ -570,7 +541,7 @@ export function SettingsModal({
   workspacePath,
   modelsPath,
   gpuName,
-  tier,
+  profile,
   locked,
   onClose,
   onBinsChanged,
@@ -579,7 +550,7 @@ export function SettingsModal({
   workspacePath: string;
   modelsPath: string;
   gpuName: string | null;
-  tier: TierPolicy;
+  profile: HardwareProfile;
   locked: boolean;
   onClose: () => void;
   onBinsChanged: () => void;
@@ -597,6 +568,7 @@ export function SettingsModal({
     null,
   );
   const [advancedLoading, setAdvancedLoading] = useState(true);
+  const [modelPlan, setModelPlan] = useState<ModelPlan | null>(null);
 
   async function loadAdvanced() {
     setAdvancedLoading(true);
@@ -612,6 +584,9 @@ export function SettingsModal({
 
   useEffect(() => {
     void loadAdvanced();
+    getModelPlan()
+      .then(setModelPlan)
+      .catch(() => setModelPlan(null));
   }, []);
 
   async function openFolder() {
@@ -689,13 +664,31 @@ export function SettingsModal({
               <PathRow label="Models" value={modelsPath} />
               <div>
                 <dt className="text-[11px] font-semibold uppercase tracking-[0.16em] text-stone-400">
-                  Hardware tier
+                  Hardware profile
                 </dt>
                 <dd className="mt-1 text-xs text-stone-600">
-                  {gpuName ?? "No supported GPU detected"} · {tier.label}
+                  {gpuName ?? "No supported GPU detected"} · {profile.label}
                 </dd>
               </div>
             </dl>
+            {modelPlan !== null && modelPlan.legacyFiles.length > 0 && (
+              <div className="mt-4 rounded-2xl border border-stone-200/80 bg-white/60 p-3.5 text-[11px] leading-5 text-stone-500">
+                <p className="font-medium text-stone-700">
+                  Older model files no longer used by Pebble:
+                </p>
+                <ul className="mt-1.5 space-y-1 font-mono text-[10px]">
+                  {modelPlan.legacyFiles.map((name) => (
+                    <li key={name} className="break-all">
+                      {name}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1.5">
+                  They are safe to remove yourself if you want the disk space.
+                  Pebble will not delete them.
+                </p>
+              </div>
+            )}
             <button
               type="button"
               disabled={opening}
@@ -749,7 +742,7 @@ export function SettingsModal({
             !advancedLoading && (
             <AdvancedSettingsForm
               initial={advanced}
-              tier={tier}
+              profile={profile}
               locked={locked}
               onSaved={(normalized) => {
                 setAdvanced(normalized);
