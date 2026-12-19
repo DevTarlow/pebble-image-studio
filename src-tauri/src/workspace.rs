@@ -1,0 +1,1748 @@
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::error::CommandError;
+
+const STUDIO_DB_FILENAME: &str = "studio.db";
+const SCHEMA_VERSION: i64 = 1;
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_BIN_NAME_CHARS: usize = 80;
+const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+
+const MIGRATION_V1: &str = r#"
+CREATE TABLE bins (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+CREATE TABLE generations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    filename TEXT NOT NULL UNIQUE,
+    prompt TEXT NOT NULL CHECK (length(trim(prompt)) > 0),
+    mode TEXT NOT NULL CHECK (mode IN ('turbo', 'quality')),
+    seed INTEGER NOT NULL CHECK (seed >= 0),
+    width INTEGER NOT NULL CHECK (width > 0),
+    height INTEGER NOT NULL CHECK (height > 0),
+    is_rgba INTEGER NOT NULL DEFAULT 0 CHECK (is_rgba IN (0, 1)),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    bin_id INTEGER REFERENCES bins(id) ON DELETE SET NULL,
+    parent_id INTEGER REFERENCES generations(id) ON DELETE SET NULL
+);
+
+CREATE INDEX generations_bin_id_idx ON generations(bin_id);
+CREATE INDEX generations_parent_id_idx ON generations(parent_id);
+CREATE INDEX generations_created_at_idx ON generations(created_at DESC, id DESC);
+
+CREATE TABLE generation_references (
+    generation_id INTEGER NOT NULL REFERENCES generations(id) ON DELETE CASCADE,
+    ref_path TEXT NOT NULL,
+    PRIMARY KEY (generation_id, ref_path)
+);
+
+CREATE TABLE loras (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL,
+    default_weight REAL NOT NULL DEFAULT 1.0
+);
+"#;
+
+const GENERATION_SELECT: &str = "SELECT id, filename, prompt, mode, seed, width, height, \
+    is_rgba, created_at, bin_id, parent_id FROM generations";
+
+#[derive(Clone)]
+pub struct WorkspaceManager {
+    inner: Arc<ManagerInner>,
+}
+
+struct ManagerInner {
+    settings_path: PathBuf,
+    state: Mutex<ManagerState>,
+}
+
+struct ManagerState {
+    restored: bool,
+    workspace: Option<WorkspaceInfo>,
+    notice: Option<String>,
+}
+
+impl ManagerState {
+    fn new() -> Self {
+        Self {
+            restored: false,
+            workspace: None,
+            notice: None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Settings {
+    #[serde(default)]
+    workspace_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceInfo {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceSnapshot {
+    pub workspace: Option<WorkspaceInfo>,
+    pub notice: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bin {
+    pub id: i64,
+    pub name: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GenerationMode {
+    Turbo,
+    Quality,
+}
+
+impl GenerationMode {
+    fn as_db(self) -> &'static str {
+        match self {
+            Self::Turbo => "turbo",
+            Self::Quality => "quality",
+        }
+    }
+
+    fn from_db(value: &str) -> Option<Self> {
+        match value {
+            "turbo" => Some(Self::Turbo),
+            "quality" => Some(Self::Quality),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Generation {
+    pub id: i64,
+    pub filename: String,
+    pub prompt: String,
+    pub mode: GenerationMode,
+    pub seed: i64,
+    pub width: u32,
+    pub height: u32,
+    pub is_rgba: bool,
+    pub created_at: String,
+    pub bin_id: Option<i64>,
+    pub parent_id: Option<i64>,
+    pub references: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewGeneration {
+    pub filename: String,
+    pub prompt: String,
+    pub mode: GenerationMode,
+    pub seed: i64,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub is_rgba: bool,
+    #[serde(default)]
+    pub bin_id: Option<i64>,
+    #[serde(default)]
+    pub parent_id: Option<i64>,
+    #[serde(default)]
+    pub references: Vec<String>,
+}
+
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerationChanges {
+    pub prompt: Option<String>,
+    pub mode: Option<GenerationMode>,
+    pub seed: Option<i64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub is_rgba: Option<bool>,
+    /// Missing means "leave unchanged"; `null` clears the bin.
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub bin_id: Option<Option<i64>>,
+    pub references: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListGenerations {
+    #[serde(default)]
+    pub bin_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteGenerationInput {
+    pub id: i64,
+    #[serde(default)]
+    pub delete_file: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteGenerationResult {
+    pub id: i64,
+    pub file_deleted: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum WorkspaceError {
+    #[error("No workspace folder is selected.")]
+    NoWorkspace,
+    #[error("The workspace path must be an absolute path.")]
+    WorkspacePathNotAbsolute,
+    #[error("The workspace folder no longer exists or isn't a folder.")]
+    WorkspaceFolderUnavailable,
+    #[error("The workspace database could not be opened.")]
+    DatabaseUnavailable,
+    #[error(
+        "This workspace was created by a newer version. Database version {found}; supported \
+         version {supported}."
+    )]
+    UnsupportedSchema { found: i64, supported: i64 },
+    #[error("{0}")]
+    InvalidInput(String),
+    #[error("The bin could not be found.")]
+    BinNotFound,
+    #[error("The generation could not be found.")]
+    GenerationNotFound,
+    #[error("This image file is already registered.")]
+    DuplicateFilename,
+    #[error("The image file could not be deleted.")]
+    FileRemoval,
+    #[error("The workspace settings could not be read.")]
+    SettingsUnreadable,
+    #[error("The workspace contains a record this version cannot read.")]
+    CorruptData,
+    #[error("The workspace is busy. Try again.")]
+    StateUnavailable,
+    #[error("We couldn't read or update the workspace database.")]
+    Database(#[source] rusqlite::Error),
+    #[error("We couldn't access a file in the workspace.")]
+    Io(#[source] std::io::Error),
+}
+
+impl From<rusqlite::Error> for WorkspaceError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl From<std::io::Error> for WorkspaceError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<WorkspaceError> for CommandError {
+    fn from(error: WorkspaceError) -> Self {
+        let message = error.to_string();
+        let (code, hint) = match &error {
+            WorkspaceError::NoWorkspace => (
+                "noWorkspace",
+                Some("Choose a workspace folder before continuing.".to_string()),
+            ),
+            WorkspaceError::WorkspacePathNotAbsolute => (
+                "invalidWorkspacePath",
+                Some("Choose a folder using the folder picker.".to_string()),
+            ),
+            WorkspaceError::WorkspaceFolderUnavailable => (
+                "workspaceUnavailable",
+                Some("Choose an existing folder that you can write to.".to_string()),
+            ),
+            WorkspaceError::DatabaseUnavailable => (
+                "workspaceDatabaseUnavailable",
+                Some(
+                    "Check that studio.db isn't open in another program, then choose the \
+                     workspace again."
+                        .to_string(),
+                ),
+            ),
+            WorkspaceError::UnsupportedSchema { .. } => (
+                "workspaceVersionUnsupported",
+                Some(
+                    "Update Pebble Image Studio to open this workspace, or choose a different \
+                     workspace folder."
+                        .to_string(),
+                ),
+            ),
+            WorkspaceError::InvalidInput(_) => ("invalidInput", None),
+            WorkspaceError::BinNotFound => (
+                "binNotFound",
+                Some("Refresh the bin list and try again.".to_string()),
+            ),
+            WorkspaceError::GenerationNotFound => (
+                "generationNotFound",
+                Some("Refresh the gallery and try again.".to_string()),
+            ),
+            WorkspaceError::DuplicateFilename => (
+                "duplicateFilename",
+                Some("Choose a different filename or remove the existing image.".to_string()),
+            ),
+            WorkspaceError::FileRemoval => (
+                "imageFileDeleteFailed",
+                Some(
+                    "Check that the image isn't open in another program, then try again."
+                        .to_string(),
+                ),
+            ),
+            WorkspaceError::SettingsUnreadable => (
+                "settingsUnreadable",
+                Some("Choose the workspace folder again.".to_string()),
+            ),
+            WorkspaceError::CorruptData => (
+                "workspaceDataInvalid",
+                Some("This workspace's studio.db needs to be repaired or recreated.".to_string()),
+            ),
+            WorkspaceError::StateUnavailable => (
+                "operationFailed",
+                Some("Try again. If it keeps happening, restart Pebble Image Studio.".to_string()),
+            ),
+            WorkspaceError::Database(_) => (
+                "workspaceDatabaseFailed",
+                Some(
+                    "Check that studio.db isn't in use by another program, then try again."
+                        .to_string(),
+                ),
+            ),
+            WorkspaceError::Io(_) => (
+                "workspaceFileFailed",
+                Some(
+                    "Check that the workspace folder is still available and writable.".to_string(),
+                ),
+            ),
+        };
+
+        CommandError::new(code, message, hint)
+    }
+}
+
+impl WorkspaceManager {
+    pub fn new(settings_path: PathBuf) -> Self {
+        Self {
+            inner: Arc::new(ManagerInner {
+                settings_path,
+                state: Mutex::new(ManagerState::new()),
+            }),
+        }
+    }
+
+    pub fn snapshot(&self) -> Result<WorkspaceSnapshot, WorkspaceError> {
+        let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
+        Ok(snapshot_of(&state))
+    }
+
+    pub fn open_workspace(&self, path_text: &str) -> Result<WorkspaceSnapshot, WorkspaceError> {
+        let mut state = self.lock()?;
+        let path = validate_workspace_folder(path_text)?;
+        activate_workspace(&path, true)?;
+
+        let workspace = WorkspaceInfo {
+            path: path_text.to_string(),
+        };
+        let saved = self.save_settings(path_text).is_ok();
+
+        state.workspace = Some(workspace);
+        state.restored = true;
+        state.notice = if saved {
+            None
+        } else {
+            Some(
+                "The workspace is open for this session, but we couldn't save the folder for \
+                 next time."
+                    .to_string(),
+            )
+        };
+
+        Ok(snapshot_of(&state))
+    }
+
+    pub fn list_bins(&self) -> Result<Vec<Bin>, WorkspaceError> {
+        self.with_database(|_, conn| {
+            let mut statement =
+                conn.prepare("SELECT id, name, created_at FROM bins ORDER BY created_at, id")?;
+            let rows = statement.query_map([], bin_from_row)?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+    }
+
+    pub fn create_bin(&self, name: &str) -> Result<Bin, WorkspaceError> {
+        let name = validate_bin_name(name)?;
+
+        self.with_database(|_, conn| {
+            conn.execute("INSERT INTO bins (name) VALUES (?1)", params![name])?;
+            load_bin(conn, conn.last_insert_rowid())
+        })
+    }
+
+    pub fn rename_bin(&self, id: i64, name: &str) -> Result<Bin, WorkspaceError> {
+        let name = validate_bin_name(name)?;
+
+        self.with_database(|_, conn| {
+            let changed =
+                conn.execute("UPDATE bins SET name = ?1 WHERE id = ?2", params![name, id])?;
+            if changed == 0 {
+                return Err(WorkspaceError::BinNotFound);
+            }
+            load_bin(conn, id)
+        })
+    }
+
+    pub fn delete_bin(&self, id: i64) -> Result<(), WorkspaceError> {
+        self.with_database(|_, conn| {
+            let changed = conn.execute("DELETE FROM bins WHERE id = ?1", params![id])?;
+            if changed == 0 {
+                return Err(WorkspaceError::BinNotFound);
+            }
+            Ok(())
+        })
+    }
+
+    pub fn list_generations(
+        &self,
+        filter: ListGenerations,
+    ) -> Result<Vec<Generation>, WorkspaceError> {
+        self.with_database(|_, conn| {
+            let raw_generations = {
+                let sql = format!(
+                    "{GENERATION_SELECT} WHERE (?1 IS NULL OR bin_id = ?1) \
+                     ORDER BY created_at DESC, id DESC"
+                );
+                let mut statement = conn.prepare(&sql)?;
+                let rows = statement.query_map(params![filter.bin_id], raw_generation_from_row)?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+
+            let references = load_reference_map(conn)?;
+            let mut generations = Vec::with_capacity(raw_generations.len());
+            for raw in raw_generations {
+                let mut generation = Generation::try_from(raw)?;
+                generation.references = references.get(&generation.id).cloned().unwrap_or_default();
+                generations.push(generation);
+            }
+            Ok(generations)
+        })
+    }
+
+    pub fn get_generation(&self, id: i64) -> Result<Generation, WorkspaceError> {
+        self.with_database(|_, conn| load_generation(conn, id))
+    }
+
+    pub fn create_generation(&self, input: NewGeneration) -> Result<Generation, WorkspaceError> {
+        self.with_database(|root, conn| {
+            let prompt = validate_prompt(&input.prompt)?;
+            validate_seed(input.seed)?;
+            validate_dimensions(input.width, input.height)?;
+            validate_png_filename(&input.filename)?;
+            validate_generation_file(root, &input.filename)?;
+            let references = normalize_references(&input.references)?;
+
+            let transaction = conn.transaction()?;
+
+            if generation_file_is_registered(&transaction, &input.filename)? {
+                return Err(WorkspaceError::DuplicateFilename);
+            }
+            if let Some(bin_id) = input.bin_id {
+                ensure_bin_exists(&transaction, bin_id)?;
+            }
+            if let Some(parent_id) = input.parent_id {
+                ensure_generation_exists(&transaction, parent_id)?;
+            }
+
+            transaction.execute(
+                "INSERT INTO generations \
+                 (filename, prompt, mode, seed, width, height, is_rgba, bin_id, parent_id) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    input.filename,
+                    prompt,
+                    input.mode.as_db(),
+                    input.seed,
+                    i64::from(input.width),
+                    i64::from(input.height),
+                    bool_to_db(input.is_rgba),
+                    input.bin_id,
+                    input.parent_id,
+                ],
+            )?;
+
+            let id = transaction.last_insert_rowid();
+            insert_references(&transaction, id, &references)?;
+            let generation = load_generation(&transaction, id)?;
+            transaction.commit()?;
+            Ok(generation)
+        })
+    }
+
+    pub fn update_generation(
+        &self,
+        id: i64,
+        changes: GenerationChanges,
+    ) -> Result<Generation, WorkspaceError> {
+        self.with_database(|_, conn| {
+            let transaction = conn.transaction()?;
+            let mut generation = load_generation(&transaction, id)?;
+
+            let GenerationChanges {
+                prompt,
+                mode,
+                seed,
+                width,
+                height,
+                is_rgba,
+                bin_id,
+                references,
+            } = changes;
+
+            if let Some(value) = prompt {
+                generation.prompt = validate_prompt(&value)?;
+            }
+            if let Some(value) = mode {
+                generation.mode = value;
+            }
+            if let Some(value) = seed {
+                validate_seed(value)?;
+                generation.seed = value;
+            }
+            if let Some(value) = width {
+                validate_dimensions(value, generation.height)?;
+                generation.width = value;
+            }
+            if let Some(value) = height {
+                validate_dimensions(generation.width, value)?;
+                generation.height = value;
+            }
+            if let Some(value) = is_rgba {
+                generation.is_rgba = value;
+            }
+            if let Some(bin_choice) = bin_id {
+                if let Some(value) = bin_choice {
+                    ensure_bin_exists(&transaction, value)?;
+                }
+                generation.bin_id = bin_choice;
+            }
+            if let Some(value) = references {
+                let normalized = normalize_references(&value)?;
+                transaction.execute(
+                    "DELETE FROM generation_references WHERE generation_id = ?1",
+                    params![id],
+                )?;
+                insert_references(&transaction, id, &normalized)?;
+                generation.references = normalized;
+            }
+
+            transaction.execute(
+                "UPDATE generations SET prompt = ?1, mode = ?2, seed = ?3, width = ?4, \
+                 height = ?5, is_rgba = ?6, bin_id = ?7 WHERE id = ?8",
+                params![
+                    generation.prompt,
+                    generation.mode.as_db(),
+                    generation.seed,
+                    i64::from(generation.width),
+                    i64::from(generation.height),
+                    bool_to_db(generation.is_rgba),
+                    generation.bin_id,
+                    id,
+                ],
+            )?;
+
+            let updated = load_generation(&transaction, id)?;
+            transaction.commit()?;
+            Ok(updated)
+        })
+    }
+
+    pub fn delete_generation(
+        &self,
+        input: DeleteGenerationInput,
+    ) -> Result<DeleteGenerationResult, WorkspaceError> {
+        self.with_database(|root, conn| {
+            let transaction = conn.transaction()?;
+            let filename = transaction
+                .query_row(
+                    "SELECT filename FROM generations WHERE id = ?1",
+                    params![input.id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .ok_or(WorkspaceError::GenerationNotFound)?;
+
+            if input.delete_file {
+                validate_png_filename(&filename)?;
+            }
+
+            transaction.execute("DELETE FROM generations WHERE id = ?1", params![input.id])?;
+
+            let mut file_deleted = false;
+            if input.delete_file {
+                match fs::remove_file(root.join(&filename)) {
+                    Ok(()) => file_deleted = true,
+                    Err(error) if error.kind() == ErrorKind::NotFound => {}
+                    Err(_) => return Err(WorkspaceError::FileRemoval),
+                }
+            }
+
+            transaction.commit()?;
+            Ok(DeleteGenerationResult {
+                id: input.id,
+                file_deleted,
+            })
+        })
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, ManagerState>, WorkspaceError> {
+        self.inner
+            .state
+            .lock()
+            .map_err(|_| WorkspaceError::StateUnavailable)
+    }
+
+    fn ensure_restored(&self, state: &mut ManagerState) {
+        if state.restored {
+            return;
+        }
+        state.restored = true;
+
+        match self.restore_workspace() {
+            Ok(Some(workspace)) => {
+                state.workspace = Some(workspace);
+                state.notice = None;
+            }
+            Ok(None) => {
+                state.workspace = None;
+                state.notice = None;
+            }
+            Err(failure) => {
+                state.workspace = None;
+                state.notice = Some(format!(
+                    "We couldn't reopen your saved workspace. {}",
+                    failure.message
+                ));
+            }
+        }
+    }
+
+    fn restore_workspace(&self) -> Result<Option<WorkspaceInfo>, CommandError> {
+        let settings = self.read_settings().map_err(CommandError::from)?;
+        let Some(path_text) = settings.workspace_path else {
+            return Ok(None);
+        };
+
+        let path = validate_workspace_folder(&path_text).map_err(CommandError::from)?;
+        activate_workspace(&path, false).map_err(CommandError::from)?;
+        Ok(Some(WorkspaceInfo { path: path_text }))
+    }
+
+    fn read_settings(&self) -> Result<Settings, WorkspaceError> {
+        match fs::read(&self.inner.settings_path) {
+            Ok(bytes) => {
+                serde_json::from_slice(&bytes).map_err(|_| WorkspaceError::SettingsUnreadable)
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(Settings::default()),
+            Err(_) => Err(WorkspaceError::SettingsUnreadable),
+        }
+    }
+
+    fn save_settings(&self, workspace_path: &str) -> Result<(), WorkspaceError> {
+        let settings = Settings {
+            workspace_path: Some(workspace_path.to_string()),
+        };
+        let bytes =
+            serde_json::to_vec_pretty(&settings).map_err(|_| WorkspaceError::SettingsUnreadable)?;
+        let Some(parent) = self.inner.settings_path.parent() else {
+            return Err(WorkspaceError::SettingsUnreadable);
+        };
+
+        fs::create_dir_all(parent)?;
+        let temporary = parent.join(format!(".settings-{}.tmp", std::process::id()));
+        fs::write(&temporary, bytes)?;
+
+        if fs::rename(&temporary, &self.inner.settings_path).is_err() {
+            let _ = fs::remove_file(&temporary);
+            return Err(WorkspaceError::SettingsUnreadable);
+        }
+
+        Ok(())
+    }
+
+    fn with_database<T>(
+        &self,
+        operation: impl FnOnce(&Path, &mut Connection) -> Result<T, WorkspaceError>,
+    ) -> Result<T, WorkspaceError> {
+        let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
+        let workspace = state
+            .workspace
+            .as_ref()
+            .ok_or(WorkspaceError::NoWorkspace)?;
+        let root = PathBuf::from(&workspace.path);
+        let mut connection = open_database(&root, false)?;
+        configure_connection(&connection)?;
+        operation(&root, &mut connection)
+    }
+}
+
+fn snapshot_of(state: &ManagerState) -> WorkspaceSnapshot {
+    WorkspaceSnapshot {
+        workspace: state.workspace.clone(),
+        notice: state.notice.clone(),
+    }
+}
+
+fn validate_workspace_folder(path_text: &str) -> Result<PathBuf, WorkspaceError> {
+    let path = PathBuf::from(path_text);
+    if path_text.is_empty() || !path.is_absolute() {
+        return Err(WorkspaceError::WorkspacePathNotAbsolute);
+    }
+
+    match fs::metadata(&path) {
+        Ok(metadata) if metadata.is_dir() => Ok(path),
+        _ => Err(WorkspaceError::WorkspaceFolderUnavailable),
+    }
+}
+
+fn activate_workspace(root: &Path, create_database: bool) -> Result<(), WorkspaceError> {
+    let mut connection = open_database(root, create_database)?;
+    configure_connection(&connection)?;
+    migrate(&mut connection)
+}
+
+fn open_database(root: &Path, create_database: bool) -> Result<Connection, WorkspaceError> {
+    let mut flags = OpenFlags::SQLITE_OPEN_READ_WRITE;
+    if create_database {
+        flags |= OpenFlags::SQLITE_OPEN_CREATE;
+    }
+
+    Connection::open_with_flags(root.join(STUDIO_DB_FILENAME), flags)
+        .map_err(|_| WorkspaceError::DatabaseUnavailable)
+}
+
+fn configure_connection(connection: &Connection) -> Result<(), WorkspaceError> {
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    connection.pragma_update(None, "foreign_keys", "ON")?;
+    connection.pragma_update(None, "journal_mode", "WAL")?;
+    connection.pragma_update(None, "synchronous", "NORMAL")?;
+    Ok(())
+}
+
+fn migrate(connection: &mut Connection) -> Result<(), WorkspaceError> {
+    let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+
+    if version > SCHEMA_VERSION {
+        return Err(WorkspaceError::UnsupportedSchema {
+            found: version,
+            supported: SCHEMA_VERSION,
+        });
+    }
+
+    if version < 1 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(MIGRATION_V1)?;
+        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        transaction.commit()?;
+    }
+
+    Ok(())
+}
+
+fn validate_bin_name(name: &str) -> Result<String, WorkspaceError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err(WorkspaceError::InvalidInput(
+            "Bin names cannot be empty.".to_string(),
+        ));
+    }
+    if trimmed.chars().count() > MAX_BIN_NAME_CHARS {
+        return Err(WorkspaceError::InvalidInput(format!(
+            "Bin names must be {MAX_BIN_NAME_CHARS} characters or fewer."
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_prompt(prompt: &str) -> Result<String, WorkspaceError> {
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() {
+        return Err(WorkspaceError::InvalidInput(
+            "The prompt cannot be empty.".to_string(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_seed(seed: i64) -> Result<(), WorkspaceError> {
+    if seed < 0 {
+        return Err(WorkspaceError::InvalidInput(
+            "The seed must be zero or greater.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_dimensions(width: u32, height: u32) -> Result<(), WorkspaceError> {
+    if width == 0 || height == 0 {
+        return Err(WorkspaceError::InvalidInput(
+            "Image dimensions must be greater than zero.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_png_filename(filename: &str) -> Result<(), WorkspaceError> {
+    let has_unsafe_character = filename.is_empty()
+        || filename.chars().any(|character| {
+            character.is_control()
+                || matches!(
+                    character,
+                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+                )
+        });
+    if has_unsafe_character {
+        return Err(WorkspaceError::InvalidInput(
+            "Image filenames must be a single .png filename inside the workspace.".to_string(),
+        ));
+    }
+
+    let path = Path::new(filename);
+    let mut components = path.components();
+    let is_single_component =
+        matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none();
+    let has_png_extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
+
+    if !is_single_component || !has_png_extension {
+        return Err(WorkspaceError::InvalidInput(
+            "Image filenames must be a single .png filename inside the workspace.".to_string(),
+        ));
+    }
+
+    Ok(())
+}
+
+fn validate_generation_file(root: &Path, filename: &str) -> Result<(), WorkspaceError> {
+    let path = root.join(filename);
+    let metadata = fs::symlink_metadata(&path).map_err(|error| {
+        if error.kind() == ErrorKind::NotFound {
+            WorkspaceError::InvalidInput(format!("\"{filename}\" was not found in the workspace."))
+        } else {
+            WorkspaceError::Io(error)
+        }
+    })?;
+
+    if !metadata.file_type().is_file() {
+        return Err(WorkspaceError::InvalidInput(format!(
+            "\"{filename}\" is not a regular file."
+        )));
+    }
+
+    let mut file = File::open(&path)?;
+    let mut signature = [0u8; 8];
+    if file.read_exact(&mut signature).is_err() || signature != PNG_SIGNATURE {
+        return Err(WorkspaceError::InvalidInput(format!(
+            "\"{filename}\" is not a valid PNG image."
+        )));
+    }
+
+    Ok(())
+}
+
+fn normalize_references(references: &[String]) -> Result<Vec<String>, WorkspaceError> {
+    let mut normalized: Vec<String> = Vec::with_capacity(references.len());
+
+    for reference in references {
+        if reference.trim().is_empty() || reference.contains('\0') {
+            return Err(WorkspaceError::InvalidInput(
+                "Reference image paths cannot be empty.".to_string(),
+            ));
+        }
+        if !normalized.iter().any(|existing| existing == reference) {
+            normalized.push(reference.clone());
+        }
+    }
+
+    Ok(normalized)
+}
+
+fn bin_from_row(row: &Row<'_>) -> rusqlite::Result<Bin> {
+    Ok(Bin {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        created_at: row.get(2)?,
+    })
+}
+
+fn load_bin(connection: &Connection, id: i64) -> Result<Bin, WorkspaceError> {
+    connection
+        .query_row(
+            "SELECT id, name, created_at FROM bins WHERE id = ?1",
+            params![id],
+            bin_from_row,
+        )
+        .optional()?
+        .ok_or(WorkspaceError::BinNotFound)
+}
+
+fn ensure_bin_exists(connection: &Connection, id: i64) -> Result<(), WorkspaceError> {
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bins WHERE id = ?1)",
+        params![id],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Err(WorkspaceError::BinNotFound);
+    }
+    Ok(())
+}
+
+fn ensure_generation_exists(connection: &Connection, id: i64) -> Result<(), WorkspaceError> {
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM generations WHERE id = ?1)",
+        params![id],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Err(WorkspaceError::GenerationNotFound);
+    }
+    Ok(())
+}
+
+struct RawGeneration {
+    id: i64,
+    filename: String,
+    prompt: String,
+    mode: String,
+    seed: i64,
+    width: i64,
+    height: i64,
+    is_rgba: i64,
+    created_at: String,
+    bin_id: Option<i64>,
+    parent_id: Option<i64>,
+}
+
+impl TryFrom<RawGeneration> for Generation {
+    type Error = WorkspaceError;
+
+    fn try_from(raw: RawGeneration) -> Result<Self, Self::Error> {
+        let mode = GenerationMode::from_db(&raw.mode).ok_or(WorkspaceError::CorruptData)?;
+        let width = u32::try_from(raw.width).map_err(|_| WorkspaceError::CorruptData)?;
+        let height = u32::try_from(raw.height).map_err(|_| WorkspaceError::CorruptData)?;
+
+        if raw.seed < 0 || !(raw.is_rgba == 0 || raw.is_rgba == 1) {
+            return Err(WorkspaceError::CorruptData);
+        }
+
+        Ok(Self {
+            id: raw.id,
+            filename: raw.filename,
+            prompt: raw.prompt,
+            mode,
+            seed: raw.seed,
+            width,
+            height,
+            is_rgba: raw.is_rgba == 1,
+            created_at: raw.created_at,
+            bin_id: raw.bin_id,
+            parent_id: raw.parent_id,
+            references: Vec::new(),
+        })
+    }
+}
+
+fn raw_generation_from_row(row: &Row<'_>) -> rusqlite::Result<RawGeneration> {
+    Ok(RawGeneration {
+        id: row.get(0)?,
+        filename: row.get(1)?,
+        prompt: row.get(2)?,
+        mode: row.get(3)?,
+        seed: row.get(4)?,
+        width: row.get(5)?,
+        height: row.get(6)?,
+        is_rgba: row.get(7)?,
+        created_at: row.get(8)?,
+        bin_id: row.get(9)?,
+        parent_id: row.get(10)?,
+    })
+}
+
+fn load_generation(connection: &Connection, id: i64) -> Result<Generation, WorkspaceError> {
+    let sql = format!("{GENERATION_SELECT} WHERE id = ?1");
+    let raw = connection
+        .query_row(&sql, params![id], raw_generation_from_row)
+        .optional()?
+        .ok_or(WorkspaceError::GenerationNotFound)?;
+    let mut generation = Generation::try_from(raw)?;
+    generation.references = load_references(connection, id)?;
+    Ok(generation)
+}
+
+fn load_references(
+    connection: &Connection,
+    generation_id: i64,
+) -> Result<Vec<String>, WorkspaceError> {
+    let mut statement = connection.prepare(
+        "SELECT ref_path FROM generation_references WHERE generation_id = ?1 ORDER BY rowid",
+    )?;
+    let rows = statement.query_map(params![generation_id], |row| row.get::<_, String>(0))?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn load_reference_map(
+    connection: &Connection,
+) -> Result<HashMap<i64, Vec<String>>, WorkspaceError> {
+    let mut statement = connection.prepare(
+        "SELECT generation_id, ref_path FROM generation_references ORDER BY generation_id, rowid",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+    })?;
+
+    let mut references: HashMap<i64, Vec<String>> = HashMap::new();
+    for row in rows {
+        let (generation_id, reference) = row?;
+        references.entry(generation_id).or_default().push(reference);
+    }
+    Ok(references)
+}
+
+fn insert_references(
+    connection: &Connection,
+    generation_id: i64,
+    references: &[String],
+) -> Result<(), WorkspaceError> {
+    let mut statement = connection
+        .prepare("INSERT INTO generation_references (generation_id, ref_path) VALUES (?1, ?2)")?;
+    for reference in references {
+        statement.execute(params![generation_id, reference])?;
+    }
+    Ok(())
+}
+
+fn generation_file_is_registered(
+    connection: &Connection,
+    filename: &str,
+) -> Result<bool, WorkspaceError> {
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM generations WHERE filename = ?1)",
+        params![filename],
+        |row| row.get(0),
+    )?;
+    Ok(exists)
+}
+
+fn bool_to_db(value: bool) -> i64 {
+    if value {
+        1
+    } else {
+        0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    struct Fixture {
+        _temporary: TempDir,
+        root: PathBuf,
+        settings_path: PathBuf,
+        manager: WorkspaceManager,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let temporary = tempfile::tempdir().expect("temporary directory");
+            let root = temporary.path().join("workspace");
+            fs::create_dir_all(&root).expect("create workspace");
+            let settings_path = temporary.path().join("config").join("settings.json");
+            let manager = WorkspaceManager::new(settings_path.clone());
+            let snapshot = manager
+                .open_workspace(root.to_str().expect("UTF-8 workspace path"))
+                .expect("open workspace");
+            assert!(snapshot.workspace.is_some());
+
+            Self {
+                _temporary: temporary,
+                root,
+                settings_path,
+                manager,
+            }
+        }
+
+        fn root_text(&self) -> &str {
+            self.root.to_str().expect("UTF-8 workspace path")
+        }
+    }
+
+    fn write_png(root: &Path, filename: &str) {
+        fs::write(root.join(filename), PNG_SIGNATURE).expect("write test PNG");
+    }
+
+    fn new_generation(filename: &str) -> NewGeneration {
+        NewGeneration {
+            filename: filename.to_string(),
+            prompt: "A smooth pebble on a windowsill".to_string(),
+            mode: GenerationMode::Turbo,
+            seed: 42,
+            width: 1024,
+            height: 1024,
+            is_rgba: false,
+            bin_id: None,
+            parent_id: None,
+            references: Vec::new(),
+        }
+    }
+
+    fn schema_version(root: &Path) -> i64 {
+        Connection::open(root.join(STUDIO_DB_FILENAME))
+            .expect("open database")
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("read schema version")
+    }
+
+    #[test]
+    fn creates_the_database_and_schema() {
+        let fixture = Fixture::new();
+        assert!(fixture.root.join(STUDIO_DB_FILENAME).is_file());
+        assert_eq!(schema_version(&fixture.root), SCHEMA_VERSION);
+
+        let connection =
+            Connection::open(fixture.root.join(STUDIO_DB_FILENAME)).expect("open database");
+        let mut tables = connection
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'table' \
+                 AND name NOT LIKE 'sqlite_%' ORDER BY name",
+            )
+            .expect("prepare table query")
+            .query_map([], |row| row.get::<_, String>(0))
+            .expect("query tables")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("collect tables");
+
+        tables.sort();
+        assert_eq!(
+            tables,
+            vec!["bins", "generation_references", "generations", "loras",]
+        );
+    }
+
+    #[test]
+    fn refuses_workspaces_from_newer_app_versions() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let root = temporary.path().join("workspace");
+        fs::create_dir_all(&root).expect("create workspace");
+        Connection::open(root.join(STUDIO_DB_FILENAME))
+            .expect("open database")
+            .pragma_update(None, "user_version", 2)
+            .expect("set newer schema version");
+
+        let manager = WorkspaceManager::new(temporary.path().join("settings.json"));
+        let error = manager
+            .open_workspace(root.to_str().expect("UTF-8 workspace path"))
+            .expect_err("newer schema must be rejected");
+
+        assert!(matches!(
+            error,
+            WorkspaceError::UnsupportedSchema {
+                found: 2,
+                supported: 1
+            }
+        ));
+    }
+
+    #[test]
+    fn rejects_invalid_workspace_folders() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let manager = WorkspaceManager::new(temporary.path().join("settings.json"));
+
+        assert!(matches!(
+            manager.open_workspace("relative/folder"),
+            Err(WorkspaceError::WorkspacePathNotAbsolute)
+        ));
+
+        let missing = temporary.path().join("missing");
+        assert!(matches!(
+            manager.open_workspace(missing.to_str().expect("UTF-8 path")),
+            Err(WorkspaceError::WorkspaceFolderUnavailable)
+        ));
+    }
+
+    #[test]
+    fn restores_the_saved_workspace_and_its_data() {
+        let fixture = Fixture::new();
+        let root_text = fixture.root_text().to_string();
+        let bin = fixture.manager.create_bin("Favorites").expect("create bin");
+        drop(fixture.manager);
+
+        let restored = WorkspaceManager::new(fixture.settings_path.clone());
+        let snapshot = restored.snapshot().expect("restore workspace");
+
+        assert_eq!(snapshot.workspace.expect("workspace").path, root_text);
+        assert_eq!(snapshot.notice, None);
+        let bins = restored.list_bins().expect("list restored bins");
+        assert_eq!(bins.len(), 1);
+        assert_eq!(bins[0].id, bin.id);
+    }
+
+    #[test]
+    fn missing_saved_database_is_reported_without_recreating_it() {
+        let fixture = Fixture::new();
+        drop(fixture.manager);
+        fs::remove_file(fixture.root.join(STUDIO_DB_FILENAME)).expect("remove database");
+
+        let restored = WorkspaceManager::new(fixture.settings_path.clone());
+        let snapshot = restored.snapshot().expect("snapshot");
+
+        assert_eq!(snapshot.workspace, None);
+        assert!(snapshot.notice.is_some());
+        assert!(!fixture.root.join(STUDIO_DB_FILENAME).exists());
+    }
+
+    #[test]
+    fn bin_crud_works() {
+        let fixture = Fixture::new();
+        assert!(fixture.manager.list_bins().expect("list bins").is_empty());
+
+        let created = fixture
+            .manager
+            .create_bin("  Characters  ")
+            .expect("create bin");
+        assert_eq!(created.name, "Characters");
+        assert!(created.created_at.ends_with('Z'));
+
+        let renamed = fixture
+            .manager
+            .rename_bin(created.id, "Creatures")
+            .expect("rename bin");
+        assert_eq!(renamed.name, "Creatures");
+
+        let bins = fixture.manager.list_bins().expect("list bins");
+        assert_eq!(bins, vec![renamed]);
+
+        fixture.manager.delete_bin(created.id).expect("delete bin");
+        assert!(fixture.manager.list_bins().expect("list bins").is_empty());
+        assert!(matches!(
+            fixture.manager.rename_bin(created.id, "Missing"),
+            Err(WorkspaceError::BinNotFound)
+        ));
+    }
+
+    #[test]
+    fn rejects_blank_and_overlong_bin_names() {
+        let fixture = Fixture::new();
+
+        assert!(matches!(
+            fixture.manager.create_bin("   "),
+            Err(WorkspaceError::InvalidInput(_))
+        ));
+        let long_name = "x".repeat(MAX_BIN_NAME_CHARS + 1);
+        assert!(matches!(
+            fixture.manager.create_bin(&long_name),
+            Err(WorkspaceError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn generation_crud_round_trips_real_metadata_and_references() {
+        let fixture = Fixture::new();
+        write_png(&fixture.root, "first.png");
+        let bin = fixture.manager.create_bin("Favorites").expect("create bin");
+
+        let mut input = new_generation("first.png");
+        input.is_rgba = true;
+        input.bin_id = Some(bin.id);
+        input.references = vec![
+            "/refs/one.png".to_string(),
+            "/refs/two.png".to_string(),
+            "/refs/one.png".to_string(),
+        ];
+
+        let created = fixture
+            .manager
+            .create_generation(input)
+            .expect("create generation");
+        assert_eq!(created.filename, "first.png");
+        assert_eq!(created.mode, GenerationMode::Turbo);
+        assert!(created.is_rgba);
+        assert_eq!(created.bin_id, Some(bin.id));
+        assert_eq!(created.references, vec!["/refs/one.png", "/refs/two.png"]);
+        assert!(created.created_at.ends_with('Z'));
+
+        let listed = fixture
+            .manager
+            .list_generations(ListGenerations {
+                bin_id: Some(bin.id),
+            })
+            .expect("list generations");
+        assert_eq!(listed, vec![created.clone()]);
+        assert!(fixture
+            .manager
+            .list_generations(ListGenerations {
+                bin_id: Some(bin.id + 1)
+            })
+            .expect("empty filter")
+            .is_empty());
+
+        let updated = fixture
+            .manager
+            .update_generation(
+                created.id,
+                GenerationChanges {
+                    prompt: Some("A pebble in warm morning light".to_string()),
+                    mode: Some(GenerationMode::Quality),
+                    seed: Some(7),
+                    width: Some(1536),
+                    height: Some(1024),
+                    is_rgba: Some(false),
+                    bin_id: Some(None),
+                    references: Some(vec!["/refs/three.png".to_string()]),
+                },
+            )
+            .expect("update generation");
+
+        assert_eq!(updated.prompt, "A pebble in warm morning light");
+        assert_eq!(updated.mode, GenerationMode::Quality);
+        assert_eq!(updated.seed, 7);
+        assert_eq!((updated.width, updated.height), (1536, 1024));
+        assert!(!updated.is_rgba);
+        assert_eq!(updated.bin_id, None);
+        assert_eq!(updated.references, vec!["/refs/three.png"]);
+
+        assert_eq!(
+            fixture
+                .manager
+                .get_generation(created.id)
+                .expect("get generation"),
+            updated
+        );
+    }
+
+    #[test]
+    fn deleting_a_bin_keeps_generations_and_their_files() {
+        let fixture = Fixture::new();
+        write_png(&fixture.root, "kept.png");
+        let bin = fixture.manager.create_bin("Temporary").expect("create bin");
+        let mut input = new_generation("kept.png");
+        input.bin_id = Some(bin.id);
+        let generation = fixture
+            .manager
+            .create_generation(input)
+            .expect("create generation");
+
+        fixture.manager.delete_bin(bin.id).expect("delete bin");
+
+        let kept = fixture
+            .manager
+            .get_generation(generation.id)
+            .expect("generation stays");
+        assert_eq!(kept.bin_id, None);
+        assert!(fixture.root.join("kept.png").is_file());
+    }
+
+    #[test]
+    fn deleting_a_generation_can_remove_its_file_and_related_rows() {
+        let fixture = Fixture::new();
+        write_png(&fixture.root, "parent.png");
+        write_png(&fixture.root, "child.png");
+
+        let mut parent_input = new_generation("parent.png");
+        parent_input.references = vec!["/refs/parent.png".to_string()];
+        let parent = fixture
+            .manager
+            .create_generation(parent_input)
+            .expect("create parent");
+        let mut child_input = new_generation("child.png");
+        child_input.parent_id = Some(parent.id);
+        child_input.references = vec!["/refs/parent.png".to_string()];
+        let child = fixture
+            .manager
+            .create_generation(child_input)
+            .expect("create child");
+
+        let result = fixture
+            .manager
+            .delete_generation(DeleteGenerationInput {
+                id: parent.id,
+                delete_file: true,
+            })
+            .expect("delete parent");
+        assert_eq!(
+            result,
+            DeleteGenerationResult {
+                id: parent.id,
+                file_deleted: true
+            }
+        );
+        assert!(!fixture.root.join("parent.png").exists());
+        assert!(fixture.manager.get_generation(parent.id).is_err());
+
+        let surviving_child = fixture
+            .manager
+            .get_generation(child.id)
+            .expect("child stays");
+        assert_eq!(surviving_child.parent_id, None);
+
+        let connection =
+            Connection::open(fixture.root.join(STUDIO_DB_FILENAME)).expect("open database");
+        let references: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM generation_references WHERE generation_id = ?1",
+                params![child.id],
+                |row| row.get(0),
+            )
+            .expect("count references");
+        assert_eq!(references, 1);
+
+        let parent_references: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM generation_references WHERE generation_id = ?1",
+                params![parent.id],
+                |row| row.get(0),
+            )
+            .expect("count removed parent references");
+        assert_eq!(parent_references, 0);
+    }
+
+    #[test]
+    fn deleting_a_generation_keeps_its_file_when_not_requested() {
+        let fixture = Fixture::new();
+        write_png(&fixture.root, "kept-on-disk.png");
+        let generation = fixture
+            .manager
+            .create_generation(new_generation("kept-on-disk.png"))
+            .expect("create generation");
+
+        let result = fixture
+            .manager
+            .delete_generation(DeleteGenerationInput {
+                id: generation.id,
+                delete_file: false,
+            })
+            .expect("delete generation");
+
+        assert!(!result.file_deleted);
+        assert!(fixture.root.join("kept-on-disk.png").is_file());
+    }
+
+    #[test]
+    fn only_real_unregistered_pngs_can_be_added() {
+        let fixture = Fixture::new();
+
+        assert!(matches!(
+            fixture
+                .manager
+                .create_generation(new_generation("missing.png")),
+            Err(WorkspaceError::InvalidInput(_))
+        ));
+
+        fs::write(fixture.root.join("not-a-png.png"), b"not an image").expect("write text file");
+        assert!(fixture
+            .manager
+            .create_generation(new_generation("not-a-png.png"))
+            .is_err());
+
+        write_png(&fixture.root, "first.png");
+        fixture
+            .manager
+            .create_generation(new_generation("first.png"))
+            .expect("register first");
+        assert!(matches!(
+            fixture
+                .manager
+                .create_generation(new_generation("first.png")),
+            Err(WorkspaceError::DuplicateFilename)
+        ));
+    }
+
+    #[test]
+    fn filename_validation_blocks_paths_outside_the_workspace() {
+        for filename in [
+            "",
+            "../escape.png",
+            "nested/image.png",
+            "nested\\image.png",
+            "image.jpg",
+            "nul\0byte.png",
+            "C:image.png",
+        ] {
+            assert!(
+                validate_png_filename(filename).is_err(),
+                "{filename:?} should be rejected"
+            );
+        }
+
+        assert!(validate_png_filename("pebble_01.png").is_ok());
+        assert!(validate_png_filename("PEBBLE.PNG").is_ok());
+    }
+
+    #[test]
+    fn input_validation_catches_empty_prompts_dimensions_and_references() {
+        let fixture = Fixture::new();
+        write_png(&fixture.root, "first.png");
+
+        let mut input = new_generation("first.png");
+        input.prompt = "  ".to_string();
+        assert!(matches!(
+            fixture.manager.create_generation(input),
+            Err(WorkspaceError::InvalidInput(_))
+        ));
+
+        let mut input = new_generation("first.png");
+        input.width = 0;
+        assert!(matches!(
+            fixture.manager.create_generation(input),
+            Err(WorkspaceError::InvalidInput(_))
+        ));
+
+        let mut input = new_generation("first.png");
+        input.seed = -1;
+        assert!(matches!(
+            fixture.manager.create_generation(input),
+            Err(WorkspaceError::InvalidInput(_))
+        ));
+
+        let mut input = new_generation("first.png");
+        input.references = vec!["  ".to_string()];
+        assert!(matches!(
+            fixture.manager.create_generation(input),
+            Err(WorkspaceError::InvalidInput(_))
+        ));
+
+        let mut input = new_generation("first.png");
+        input.bin_id = Some(999);
+        assert!(matches!(
+            fixture.manager.create_generation(input),
+            Err(WorkspaceError::BinNotFound)
+        ));
+    }
+
+    #[test]
+    fn reference_and_bin_update_semantics_distinguish_missing_and_null() {
+        let fixture = Fixture::new();
+        write_png(&fixture.root, "first.png");
+        let bin = fixture.manager.create_bin("Favorites").expect("create bin");
+        let mut input = new_generation("first.png");
+        input.bin_id = Some(bin.id);
+        let generation = fixture
+            .manager
+            .create_generation(input)
+            .expect("create generation");
+
+        let unchanged = fixture
+            .manager
+            .update_generation(
+                generation.id,
+                GenerationChanges {
+                    prompt: Some("A new prompt".to_string()),
+                    ..GenerationChanges::default()
+                },
+            )
+            .expect("update prompt");
+        assert_eq!(unchanged.bin_id, Some(bin.id));
+
+        let cleared = fixture
+            .manager
+            .update_generation(
+                generation.id,
+                GenerationChanges {
+                    bin_id: Some(None),
+                    ..GenerationChanges::default()
+                },
+            )
+            .expect("clear bin");
+        assert_eq!(cleared.bin_id, None);
+    }
+
+    #[test]
+    fn updates_reject_invalid_values_without_changing_the_record() {
+        let fixture = Fixture::new();
+        write_png(&fixture.root, "first.png");
+        let generation = fixture
+            .manager
+            .create_generation(new_generation("first.png"))
+            .expect("create generation");
+
+        assert!(matches!(
+            fixture.manager.update_generation(
+                generation.id,
+                GenerationChanges {
+                    prompt: Some("   ".to_string()),
+                    ..GenerationChanges::default()
+                },
+            ),
+            Err(WorkspaceError::InvalidInput(_))
+        ));
+
+        assert!(matches!(
+            fixture.manager.update_generation(
+                generation.id,
+                GenerationChanges {
+                    bin_id: Some(Some(999)),
+                    ..GenerationChanges::default()
+                },
+            ),
+            Err(WorkspaceError::BinNotFound)
+        ));
+
+        assert_eq!(
+            fixture
+                .manager
+                .get_generation(generation.id)
+                .expect("generation is unchanged"),
+            generation
+        );
+    }
+
+    #[test]
+    fn change_deserialization_preserves_missing_versus_null_bin() {
+        let missing: GenerationChanges = serde_json::from_value(json!({})).expect("empty changes");
+        assert_eq!(missing.bin_id, None);
+
+        let cleared: GenerationChanges =
+            serde_json::from_value(json!({ "binId": null })).expect("clear bin");
+        assert_eq!(cleared.bin_id, Some(None));
+
+        let moved: GenerationChanges =
+            serde_json::from_value(json!({ "binId": 5 })).expect("move bin");
+        assert_eq!(moved.bin_id, Some(Some(5)));
+    }
+
+    #[test]
+    fn frontend_camel_case_input_deserializes() {
+        let input: NewGeneration = serde_json::from_value(json!({
+            "filename": "first.png",
+            "prompt": "A pebble",
+            "mode": "turbo",
+            "seed": 42,
+            "width": 1024,
+            "height": 1024,
+            "isRgba": true,
+            "binId": 3,
+            "parentId": null,
+            "references": ["/refs/one.png"]
+        }))
+        .expect("deserialize generation input");
+
+        assert!(input.is_rgba);
+        assert_eq!(input.bin_id, Some(3));
+        assert_eq!(input.references, vec!["/refs/one.png"]);
+    }
+
+    #[test]
+    fn generation_serializes_the_contract_expected_by_the_frontend() {
+        let fixture = Fixture::new();
+        write_png(&fixture.root, "first.png");
+        let mut input = new_generation("first.png");
+        input.is_rgba = true;
+        input.references = vec!["/refs/one.png".to_string()];
+        let generation = fixture
+            .manager
+            .create_generation(input)
+            .expect("create generation");
+
+        let value = serde_json::to_value(&generation).expect("serializable generation");
+
+        assert_eq!(value["id"], serde_json::json!(generation.id));
+        assert_eq!(value["filename"], "first.png");
+        assert_eq!(value["prompt"], "A smooth pebble on a windowsill");
+        assert_eq!(value["mode"], "turbo");
+        assert_eq!(value["seed"], 42);
+        assert_eq!(value["width"], 1024);
+        assert_eq!(value["height"], 1024);
+        assert_eq!(value["isRgba"], true);
+        assert!(value["createdAt"].is_string());
+        assert!(value["binId"].is_null());
+        assert!(value["parentId"].is_null());
+        assert_eq!(value["references"], serde_json::json!(["/refs/one.png"]));
+    }
+
+    #[test]
+    fn commands_report_no_workspace_before_a_folder_is_selected() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let manager = WorkspaceManager::new(temporary.path().join("settings.json"));
+
+        let snapshot = manager.snapshot().expect("snapshot without workspace");
+        assert_eq!(snapshot.workspace, None);
+        assert_eq!(snapshot.notice, None);
+        assert!(matches!(
+            manager.list_bins(),
+            Err(WorkspaceError::NoWorkspace)
+        ));
+        assert!(matches!(
+            manager.list_generations(ListGenerations::default()),
+            Err(WorkspaceError::NoWorkspace)
+        ));
+        assert!(matches!(
+            manager.create_generation(new_generation("first.png")),
+            Err(WorkspaceError::NoWorkspace)
+        ));
+    }
+
+    #[test]
+    fn tampered_filenames_cannot_delete_files_outside_the_workspace() {
+        let fixture = Fixture::new();
+        let outside = fixture._temporary.path().join("outside.png");
+        fs::write(&outside, PNG_SIGNATURE).expect("write outside file");
+
+        let connection =
+            Connection::open(fixture.root.join(STUDIO_DB_FILENAME)).expect("open database");
+        connection
+            .execute(
+                "INSERT INTO generations (filename, prompt, mode, seed, width, height) \
+                 VALUES ('../outside.png', 'Tampered', 'turbo', 0, 512, 512)",
+                [],
+            )
+            .expect("insert tampered generation");
+        let id = connection.last_insert_rowid();
+        drop(connection);
+
+        let error = fixture
+            .manager
+            .delete_generation(DeleteGenerationInput {
+                id,
+                delete_file: true,
+            })
+            .expect_err("unsafe file deletion must be refused");
+
+        assert!(matches!(error, WorkspaceError::InvalidInput(_)));
+        assert!(outside.is_file(), "the outside file must remain untouched");
+        assert!(fixture.manager.get_generation(id).is_ok());
+    }
+}

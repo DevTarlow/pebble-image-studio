@@ -1,0 +1,137 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface WorkspaceInfo {
+  path: string;
+}
+
+export interface WorkspaceSnapshot {
+  workspace: WorkspaceInfo | null;
+  notice: string | null;
+}
+
+export interface Bin {
+  id: number;
+  name: string;
+  createdAt: string;
+}
+
+export type GenerationMode = "turbo" | "quality";
+
+export interface Generation {
+  id: number;
+  filename: string;
+  prompt: string;
+  mode: GenerationMode;
+  seed: number;
+  width: number;
+  height: number;
+  isRgba: boolean;
+  createdAt: string;
+  binId: number | null;
+  parentId: number | null;
+  references: string[];
+}
+
+export interface NewGenerationInput {
+  filename: string;
+  prompt: string;
+  mode: GenerationMode;
+  seed: number;
+  width: number;
+  height: number;
+  isRgba?: boolean;
+  binId?: number | null;
+  parentId?: number | null;
+  references?: string[];
+}
+
+export interface GenerationChanges {
+  prompt?: string;
+  mode?: GenerationMode;
+  seed?: number;
+  width?: number;
+  height?: number;
+  isRgba?: boolean;
+  /** Leave undefined to keep the current bin; null removes it from its bin. */
+  binId?: number | null;
+  references?: string[];
+}
+
+export interface ListGenerationsInput {
+  binId?: number | null;
+}
+
+export interface DeleteGenerationInput {
+  id: number;
+  deleteFile?: boolean;
+}
+
+export interface DeleteGenerationResult {
+  id: number;
+  fileDeleted: boolean;
+}
+
+export async function getWorkspace(): Promise<WorkspaceSnapshot> {
+  return invoke<WorkspaceSnapshot>("get_workspace");
+}
+
+export async function openWorkspace(path: string): Promise<WorkspaceSnapshot> {
+  return invoke<WorkspaceSnapshot>("open_workspace", { path });
+}
+
+export async function listBins(): Promise<Bin[]> {
+  return invoke<Bin[]>("list_bins");
+}
+
+export async function createBin(name: string): Promise<Bin> {
+  return invoke<Bin>("create_bin", { name });
+}
+
+export async function renameBin(id: number, name: string): Promise<Bin> {
+  return invoke<Bin>("rename_bin", { id, name });
+}
+
+export async function deleteBin(id: number): Promise<void> {
+  return invoke<void>("delete_bin", { id });
+}
+
+export async function listGenerations(
+  filter: ListGenerationsInput = {},
+): Promise<Generation[]> {
+  return invoke<Generation[]>("list_generations", { filter });
+}
+
+export async function getGeneration(id: number): Promise<Generation> {
+  return invoke<Generation>("get_generation", { id });
+}
+
+export async function createGeneration(
+  input: NewGenerationInput,
+): Promise<Generation> {
+  return invoke<Generation>("create_generation", { input });
+}
+
+export async function updateGeneration(
+  id: number,
+  changes: GenerationChanges,
+): Promise<Generation> {
+  // An omitted field means "leave unchanged", while an explicit null binId
+  // means "unfile this image". Strip undefined so it can never become null.
+  const cleaned: GenerationChanges = {};
+  if (changes.prompt !== undefined) cleaned.prompt = changes.prompt;
+  if (changes.mode !== undefined) cleaned.mode = changes.mode;
+  if (changes.seed !== undefined) cleaned.seed = changes.seed;
+  if (changes.width !== undefined) cleaned.width = changes.width;
+  if (changes.height !== undefined) cleaned.height = changes.height;
+  if (changes.isRgba !== undefined) cleaned.isRgba = changes.isRgba;
+  if (changes.binId !== undefined) cleaned.binId = changes.binId;
+  if (changes.references !== undefined) cleaned.references = changes.references;
+
+  return invoke<Generation>("update_generation", { id, changes: cleaned });
+}
+
+export async function deleteGeneration(
+  input: DeleteGenerationInput,
+): Promise<DeleteGenerationResult> {
+  return invoke<DeleteGenerationResult>("delete_generation", { input });
+}
