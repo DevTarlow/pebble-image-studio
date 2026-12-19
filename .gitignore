@@ -31,3 +31,6 @@ pebble-benchmark/
 *.db-shm
 .thumbs/
 *.log
+
+# Local agent skills and configuration (kept out of the public repo)
+.agents/

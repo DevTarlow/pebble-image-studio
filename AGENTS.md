@@ -91,7 +91,7 @@ Do not claim a phase is done until the builds, tests, and any required hardware 
 
 ## Development Flow
 - The canonical remote is `origin` at `https://github.com/DevTarlow/pebble-image-studio.git`; work happens on `main`.
-- Commit locally after each completed task once the verification commands above pass, using the repo's conventional style (`feat:`, `fix:`, `perf:`, `docs:`) with a body that says what changed and why.
+- Commit locally after each completed task once the verification commands above pass, using the repo's conventional style (`feat:`, `fix:`, `perf:`, `docs:`) with a body that says what changed and why. Commits are authored as the user; do not add AI attribution or co-author trailers.
 - **Never push without being told.** The user pushes, or says "push", when they want local commits on the remote. Committing is always in scope; pushing is not.
 - Keep `README.md` current with the build: any change that alters user-facing behavior, requirements, or documented workflows updates the README in the same task. Weave edits into the existing structure and voice instead of rewriting accurate sections. If `README.md` or this file is missing, create it following best practice.
 - When adding files that hold local data (workspaces, SQLite catalogs, thumbnail caches, benchmark output, engine binaries, env files), extend `.gitignore` in the same task. Nothing local or secret belongs in the repo.
