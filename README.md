@@ -69,7 +69,8 @@ not treated as supported.
   bar collapses to a single chat button for more gallery room and expands on
   click, opening itself while a generation runs. Gallery view controls switch
   thumbnail size (small, medium, large) and sort order (newest or oldest
-  first), and the choice is remembered between sessions.
+  first), and the choice is remembered between sessions. The gallery shows
+  36 images per page (6 x 6) with Prev and Next controls below the grid.
 - Focused Brush/Mask editing that creates a linked child image.
 - A managed `sd-server` sidecar that starts lazily, keeps the text encoder on
   the CPU, caps VRAM with desktop headroom, sleeps after five minutes idle,

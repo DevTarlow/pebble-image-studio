@@ -22,7 +22,7 @@ import { Modal } from "./Modal";
 
 const MASONRY_GAP = 12;
 const MASONRY_ROW = 1;
-const GALLERY_PAGE_SIZE = 60;
+const GALLERY_PAGE_SIZE = 36; // 6 x 6 images per page
 
 const CARD_ACTION_BUTTON =
   "pointer-events-auto flex items-center justify-center rounded-full bg-white/90 text-slate-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50";
@@ -460,9 +460,10 @@ export function Gallery({
   activeBinName: string | null;
 }) {
   const gridRef = useRef<HTMLDivElement>(null);
+  const topRef = useRef<HTMLDivElement>(null);
   const [columnCount, setColumnCount] = useState(2);
   const [columnWidth, setColumnWidth] = useState(0);
-  const [visibleCount, setVisibleCount] = useState(GALLERY_PAGE_SIZE);
+  const [page, setPage] = useState(1);
   const [size, setSize] = useState<GallerySize>(() =>
     loadPreference(SIZE_STORAGE_KEY, "medium", GALLERY_SIZES),
   );
@@ -480,7 +481,10 @@ export function Gallery({
   );
 
   useEffect(() => {
-    setVisibleCount(GALLERY_PAGE_SIZE);
+    setPage(1);
+  }, [activeBinName, sort]);
+
+  useEffect(() => {
     setSelectedIds(new Set<number>());
     setConfirmOpen(false);
   }, [activeBinName]);
@@ -502,6 +506,28 @@ export function Gallery({
     () => (sort === "oldest" ? [...generations].reverse() : generations),
     [generations, sort],
   );
+  const totalPages = Math.max(
+    1,
+    Math.ceil(ordered.length / GALLERY_PAGE_SIZE),
+  );
+  const pageStart = (page - 1) * GALLERY_PAGE_SIZE;
+  const pageItems = ordered.slice(pageStart, pageStart + GALLERY_PAGE_SIZE);
+
+  useEffect(() => {
+    // Deletions or a new sort can shrink the page count below the current page.
+    if (page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [page, totalPages]);
+
+  function goToPage(next: number) {
+    const clamped = Math.min(Math.max(1, next), totalPages);
+    if (clamped === page) {
+      return;
+    }
+    setPage(clamped);
+    topRef.current?.scrollIntoView({ block: "start" });
+  }
 
   function changeSize(next: GallerySize) {
     setSize(next);
@@ -645,7 +671,7 @@ export function Gallery({
   }
 
   return (
-    <div>
+    <div ref={topRef}>
       <div className="mb-4 flex items-end justify-between gap-4">
         <div>
           <h2 className="mt-1 font-serif text-3xl font-medium tracking-tight text-slate-950">
@@ -763,7 +789,7 @@ export function Gallery({
           gridAutoRows: `${MASONRY_ROW}px`,
         }}
       >
-        {ordered.slice(0, visibleCount).map((generation) => (
+        {pageItems.map((generation) => (
           <GalleryCard
             key={generation.id}
             generation={generation}
@@ -788,17 +814,55 @@ export function Gallery({
           />
         ))}
       </div>
-      {visibleCount < generations.length && (
-        <div className="mt-5 flex justify-center">
+      {totalPages > 1 && (
+        <div className="mt-5 flex items-center justify-center gap-3">
           <button
             type="button"
-            onClick={() =>
-              setVisibleCount((current) => current + GALLERY_PAGE_SIZE)
-            }
-            className="rounded-full border border-slate-300 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            disabled={page === 1}
+            onClick={() => goToPage(page - 1)}
+            aria-label="Previous page"
+            className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white/70 px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            Show {Math.min(GALLERY_PAGE_SIZE, generations.length - visibleCount)}{" "}
-            more of {generations.length}
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              className="size-3.5"
+            >
+              <path d="M15 6l-6 6 6 6" />
+            </svg>
+            Prev
+          </button>
+          <span
+            aria-live="polite"
+            className="text-[13px] tabular-nums text-slate-500"
+          >
+            Page {page} of {totalPages}
+          </span>
+          <button
+            type="button"
+            disabled={page === totalPages}
+            onClick={() => goToPage(page + 1)}
+            aria-label="Next page"
+            className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white/70 px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Next
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              className="size-3.5"
+            >
+              <path d="M9 6l6 6-6 6" />
+            </svg>
           </button>
         </div>
       )}
