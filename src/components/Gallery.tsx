@@ -25,7 +25,7 @@ const MASONRY_ROW = 1;
 const GALLERY_PAGE_SIZE = 60;
 
 const CARD_ACTION_BUTTON =
-  "pointer-events-auto flex size-8 items-center justify-center rounded-full bg-white/90 text-slate-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50";
+  "pointer-events-auto flex items-center justify-center rounded-full bg-white/90 text-slate-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50";
 
 type GallerySize = "small" | "medium" | "large";
 type GallerySort = "newest" | "oldest";
@@ -168,6 +168,10 @@ function GalleryCard({
   const preview = generation.prompt.length > 72
     ? `${generation.prompt.slice(0, 72)}…`
     : generation.prompt;
+  // Narrow cards (small thumbnails) get slightly smaller action buttons so
+  // the hover row stays on one even line instead of wrapping.
+  const compactActions = columnWidth > 0 && columnWidth < 175;
+  const actionButtonSize = compactActions ? "size-7" : "size-8";
 
   async function copyImage() {
     if (copyTimer.current !== null) {
@@ -275,7 +279,9 @@ function GalleryCard({
         </span>
 
         <div
-          className={`pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-center gap-1.5 bg-gradient-to-t from-slate-950/80 via-slate-950/45 to-transparent px-2.5 pb-2.5 pt-10 transition-opacity duration-200 ${
+          className={`pointer-events-none absolute inset-x-0 bottom-0 flex flex-nowrap items-center justify-center bg-gradient-to-t from-slate-950/80 via-slate-950/45 to-transparent pb-2.5 pt-10 transition-opacity duration-200 ${
+            compactActions ? "gap-1 px-1.5" : "gap-1.5 px-2.5"
+          } ${
             copyStatus !== "idle"
               ? "opacity-100"
               : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
@@ -286,7 +292,7 @@ function GalleryCard({
             onClick={() => void copyImage()}
             aria-label={`Copy image to clipboard: ${preview}`}
             title="Copy image to clipboard"
-            className={`${CARD_ACTION_BUTTON} ${
+            className={`${CARD_ACTION_BUTTON} ${actionButtonSize} ${
               copyStatus === "copied"
                 ? "text-emerald-600"
                 : copyStatus === "failed"
@@ -345,7 +351,7 @@ function GalleryCard({
                 : "Reuse prompt"
             }
             aria-label={`Reuse prompt: ${preview}`}
-            className={CARD_ACTION_BUTTON}
+            className={`${CARD_ACTION_BUTTON} ${actionButtonSize}`}
           >
             <svg
               viewBox="0 0 24 24"
@@ -371,7 +377,7 @@ function GalleryCard({
                 : "Use as reference"
             }
             aria-label={`Use as reference: ${preview}`}
-            className={CARD_ACTION_BUTTON}
+            className={`${CARD_ACTION_BUTTON} ${actionButtonSize}`}
           >
             <svg
               viewBox="0 0 24 24"
@@ -398,7 +404,7 @@ function GalleryCard({
                 : "Brush edit"
             }
             aria-label={`Brush edit: ${preview}`}
-            className={CARD_ACTION_BUTTON}
+            className={`${CARD_ACTION_BUTTON} ${actionButtonSize}`}
           >
             <svg
               viewBox="0 0 24 24"
