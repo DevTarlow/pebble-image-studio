@@ -30,7 +30,7 @@ It wraps a bundled `stable-diffusion.cpp` (`sd-server` CUDA) sidecar tuned for *
 4. **Progressive Disclosure UI**
    - Keep the main window clean and single-screen (BYOK Studio style): Header (Bins + VRAM/Free VRAM pill + Settings) → Masonry Gallery → Docked Bottom Prompt Bar.
    - Default to **Qwen-Image-2.1-Turbo** (`8` steps, `CFG 1.0`, `Euler`, official Turbo `--sigmas`). Base model is an optional "High Quality / Slow" toggle downloaded on demand.
-   - Keep **Brush/Mask Edit** in a focused modal canvas, **`+ LoRA`** in a collapsible drawer, and **BYO Local Endpoint / 10-ref unlock** in the hidden **Advanced** tab. Do not turn the main screen into Automatic1111.
+   - Keep **Brush/Mask Edit** in a focused modal canvas, **`+ LoRA`** in a collapsible drawer, and **BYO Local Endpoint / 10-ref unlock / manual VRAM cap** in the hidden **Advanced** tab. Reveal that tab by clicking the version number five times in Settings. Do not turn the main screen into Automatic1111.
 
 ---
 

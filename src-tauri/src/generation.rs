@@ -23,6 +23,8 @@ use crate::workspace::{
 };
 
 const MAX_REFERENCE_BYTES: u64 = 64 * 1024 * 1024;
+const GIB: u64 = 1024 * 1024 * 1024;
+const UNLOCKED_REFERENCE_LIMIT: usize = 10;
 const MAX_JOB_DURATION: Duration = Duration::from_secs(60 * 60);
 const POLL_INTERVAL: Duration = Duration::from_millis(350);
 const MAX_CONSECUTIVE_NETWORK_FAILURES: u32 = 5;
@@ -117,7 +119,7 @@ pub enum GenerationError {
     HardwareUnsupported,
     #[error("{0}")]
     InvalidInput(String),
-    #[error("This hardware tier supports up to {max} reference images.")]
+    #[error("This setup supports up to {max} reference images.")]
     TooManyReferences { max: usize },
     #[error("The image engine rejected the request: {message}")]
     EngineRejected { status: u16, message: String },
@@ -125,6 +127,10 @@ pub enum GenerationError {
     EngineUnreachable(#[source] reqwest::Error),
     #[error("The image engine stopped before the image was ready.")]
     EngineStopped,
+    #[error("We couldn't reach the custom image endpoint.")]
+    EndpointUnreachable(#[source] reqwest::Error),
+    #[error("The custom image endpoint stopped responding.")]
+    EndpointStopped,
     #[error("The image engine reported an error: {message}")]
     JobFailed {
         code: Option<String>,
@@ -190,6 +196,20 @@ impl From<GenerationError> for CommandError {
             GenerationError::EngineStopped => (
                 "engineStopped",
                 Some("The engine may have been closed. Start the generation again.".to_string()),
+            ),
+            GenerationError::EndpointUnreachable(_) => (
+                "endpointUnreachable",
+                Some(
+                    "Check that your custom endpoint is running and reachable, then try again."
+                        .to_string(),
+                ),
+            ),
+            GenerationError::EndpointStopped => (
+                "endpointStopped",
+                Some(
+                    "The custom endpoint stopped responding. Check its server and try again."
+                        .to_string(),
+                ),
             ),
             GenerationError::JobFailed { message, .. } => engine_failure_details(500, message),
             GenerationError::NoImage => (
@@ -279,6 +299,32 @@ where
         .map_err(|_| GenerationError::TaskFailed)
 }
 
+fn effective_vram_cap_bytes(override_gib: Option<f64>, default_bytes: u64) -> u64 {
+    match override_gib {
+        Some(gib) if gib.is_finite() && gib > 0.0 => (gib * GIB as f64).round() as u64,
+        _ => default_bytes,
+    }
+}
+
+fn effective_reference_limit(default_max: u8, unlock: bool) -> usize {
+    if unlock {
+        UNLOCKED_REFERENCE_LIMIT
+    } else {
+        default_max as usize
+    }
+}
+
+fn with_endpoint_context(error: GenerationError, external: bool) -> GenerationError {
+    if !external {
+        return error;
+    }
+    match error {
+        GenerationError::EngineUnreachable(source) => GenerationError::EndpointUnreachable(source),
+        GenerationError::EngineStopped => GenerationError::EndpointStopped,
+        other => other,
+    }
+}
+
 pub async fn generate<F>(
     input: GenerateImageInput,
     workspace: &WorkspaceManager,
@@ -338,8 +384,22 @@ where
     }
     let tier = report.tier.ok_or(GenerationError::HardwareUnsupported)?;
 
+    let settings_workspace = workspace.clone();
+    let advanced = spawn_blocking_generation(move || settings_workspace.advanced_settings())
+        .await?
+        .map_err(GenerationError::Workspace)?;
+    let external_endpoint = advanced.endpoint_url.clone();
+    let external = external_endpoint.is_some();
+    if external && !input.loras.is_empty() {
+        return Err(GenerationError::InvalidInput(
+            "LoRA attachments are available with the built-in engine only.".to_string(),
+        ));
+    }
+
     let tags = input.reference_paths.clone();
-    let max_references = tier.max_references as usize;
+    let max_references =
+        effective_reference_limit(tier.max_references, advanced.unlock_ten_references);
+    let vram_cap_bytes = effective_vram_cap_bytes(advanced.vram_cap_gib, tier.max_vram_bytes);
     let references =
         spawn_blocking_generation(move || load_references(&tags, max_references)).await??;
 
@@ -363,25 +423,11 @@ where
 
     let tier_quant = tier.turbo_quant.as_str();
     let mode = input.mode;
-    let lora_dir = models_dir.join("loras");
-    let lora_inputs = input.loras.clone();
-    let lora_dir_for_prepare = lora_dir.clone();
-    let loras =
-        spawn_blocking_generation(move || prepare_loras(&lora_inputs, &lora_dir_for_prepare))
-            .await??;
-    let models_for_lookup = models_dir.clone();
-    let model_files =
-        spawn_blocking_generation(move || engine_model_files(&models_for_lookup, tier_quant, mode))
-            .await??;
-
-    let launch_config = EngineLaunchConfig {
-        mode,
-        models: model_files,
-        lora_dir,
-        max_vram_bytes: tier.max_vram_bytes,
+    let _local_lease = if external {
+        None
+    } else {
+        Some(sidecar.acquire_generation())
     };
-
-    let _lease = sidecar.acquire_generation();
     progress(GenerationProgressEvent {
         job_id: None,
         stage: "starting".to_string(),
@@ -394,8 +440,31 @@ where
         message: None,
     });
 
-    let base_url = sidecar.ensure_running(launch_config).await?;
-    let client = SdClient::new(base_url)?;
+    let (base_url, loras) = if let Some(endpoint) = external_endpoint {
+        (endpoint, Vec::new())
+    } else {
+        let lora_dir = models_dir.join("loras");
+        let lora_inputs = input.loras.clone();
+        let lora_dir_for_prepare = lora_dir.clone();
+        let loras =
+            spawn_blocking_generation(move || prepare_loras(&lora_inputs, &lora_dir_for_prepare))
+                .await??;
+        let models_for_lookup = models_dir.clone();
+        let model_files = spawn_blocking_generation(move || {
+            engine_model_files(&models_for_lookup, tier_quant, mode)
+        })
+        .await??;
+        let launch_config = EngineLaunchConfig {
+            mode,
+            models: model_files,
+            lora_dir,
+            max_vram_bytes: vram_cap_bytes,
+        };
+        let base_url = sidecar.ensure_running(launch_config).await?;
+        (base_url, loras)
+    };
+
+    let client = SdClient::new(base_url).map_err(|error| with_endpoint_context(error, external))?;
     let request = build_api_request(
         &prompt,
         seed,
@@ -404,7 +473,9 @@ where
         init_image.as_deref(),
         &loras,
     );
-    let bytes = run_image_job(&client, &request, &progress).await?;
+    let bytes = run_image_job(&client, &request, &progress)
+        .await
+        .map_err(|error| with_endpoint_context(error, external))?;
     let png = inspect_png(&bytes).ok_or(GenerationError::InvalidPng)?;
     let reference_paths = references
         .iter()
@@ -1266,6 +1337,56 @@ mod tests {
         );
         assert_eq!(input.loras.len(), 1);
         assert_eq!(input.loras[0].weight, 0.55);
+    }
+
+    #[test]
+    fn advanced_vram_caps_override_the_tier_default_only_when_present() {
+        let tier_default = 4_831_838_208;
+        assert_eq!(effective_vram_cap_bytes(None, tier_default), tier_default);
+        assert_eq!(
+            effective_vram_cap_bytes(Some(6.5), tier_default),
+            (6.5 * GIB as f64).round() as u64
+        );
+    }
+
+    #[test]
+    fn the_reference_unlock_only_raises_the_limit_when_enabled() {
+        assert_eq!(effective_reference_limit(2, false), 2);
+        assert_eq!(effective_reference_limit(6, false), 6);
+        assert_eq!(effective_reference_limit(2, true), 10);
+        assert_eq!(effective_reference_limit(6, true), 10);
+    }
+
+    #[test]
+    fn engine_failures_classify_memory_and_cuda_problems() {
+        assert_eq!(
+            engine_failure_details(500, "CUDA error: out of memory").0,
+            "outOfMemory"
+        );
+        assert_eq!(
+            engine_failure_details(500, "failed to allocate").0,
+            "outOfMemory"
+        );
+        assert_eq!(
+            engine_failure_details(500, "CUDA driver version is insufficient").0,
+            "engineCudaError"
+        );
+        assert_eq!(
+            engine_failure_details(500, "something else failed").0,
+            "engineGenerationFailed"
+        );
+    }
+
+    #[test]
+    fn endpoint_context_does_not_change_local_generation_errors() {
+        assert!(matches!(
+            with_endpoint_context(GenerationError::EngineStopped, false),
+            GenerationError::EngineStopped
+        ));
+        assert!(matches!(
+            with_endpoint_context(GenerationError::EngineStopped, true),
+            GenerationError::EndpointStopped
+        ));
     }
 
     #[test]

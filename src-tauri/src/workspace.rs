@@ -15,6 +15,8 @@ const SCHEMA_VERSION: i64 = 1;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BIN_NAME_CHARS: usize = 80;
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+const MIN_VRAM_CAP_GIB: f64 = 2.0;
+const MAX_VRAM_CAP_GIB: f64 = 24.0;
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE bins (
@@ -98,6 +100,82 @@ struct Settings {
     models_path: Option<String>,
     #[serde(default)]
     onboarding_completed: bool,
+    #[serde(default)]
+    advanced: AdvancedSettings,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvancedSettings {
+    #[serde(default)]
+    pub vram_cap_gib: Option<f64>,
+    #[serde(default)]
+    pub unlock_ten_references: bool,
+    #[serde(default)]
+    pub endpoint_url: Option<String>,
+}
+
+impl AdvancedSettings {
+    fn normalized(self) -> Result<Self, WorkspaceError> {
+        let vram_cap_gib = match self.vram_cap_gib {
+            Some(value) if !value.is_finite() => {
+                return Err(WorkspaceError::InvalidInput(
+                    "The VRAM cap must be a finite number.".to_string(),
+                ));
+            }
+            Some(value) if !(MIN_VRAM_CAP_GIB..=MAX_VRAM_CAP_GIB).contains(&value) => {
+                return Err(WorkspaceError::InvalidInput(format!(
+                    "The VRAM cap must be between {MIN_VRAM_CAP_GIB:.0} and \
+                     {MAX_VRAM_CAP_GIB:.0} GiB."
+                )));
+            }
+            Some(value) => Some((value * 10.0).round() / 10.0),
+            None => None,
+        };
+        let endpoint_url = normalize_endpoint_url(self.endpoint_url.as_deref().unwrap_or(""))?;
+
+        Ok(Self {
+            vram_cap_gib,
+            unlock_ten_references: self.unlock_ten_references,
+            endpoint_url,
+        })
+    }
+}
+
+pub fn normalize_endpoint_url(value: &str) -> Result<Option<String>, WorkspaceError> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+
+    let mut url = reqwest::Url::parse(value).map_err(|_| {
+        WorkspaceError::InvalidInput(
+            "The endpoint URL must be a full http:// or https:// address.".to_string(),
+        )
+    })?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(WorkspaceError::InvalidInput(
+            "The endpoint URL must use http:// or https://.".to_string(),
+        ));
+    }
+    if url.host_str().is_none() {
+        return Err(WorkspaceError::InvalidInput(
+            "The endpoint URL needs a host name.".to_string(),
+        ));
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(WorkspaceError::InvalidInput(
+            "The endpoint URL can't include a query string or fragment.".to_string(),
+        ));
+    }
+
+    let path = url.path().trim_end_matches('/').to_string();
+    let path = path.strip_suffix("/sdcpp/v1").unwrap_or(&path).to_string();
+    url.set_path(&path);
+    url.set_query(None);
+    url.set_fragment(None);
+
+    Ok(Some(url.as_str().trim_end_matches('/').to_string()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -450,6 +528,26 @@ impl WorkspaceManager {
 
         state.onboarding_complete = true;
         Ok(snapshot_of(&state, &self.inner.default_models_dir))
+    }
+
+    pub fn advanced_settings(&self) -> Result<AdvancedSettings, WorkspaceError> {
+        let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
+        Ok(self.read_settings()?.advanced)
+    }
+
+    pub fn update_advanced_settings(
+        &self,
+        next: AdvancedSettings,
+    ) -> Result<AdvancedSettings, WorkspaceError> {
+        let next = next.normalized()?;
+        let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
+
+        let mut settings = self.read_settings()?;
+        settings.advanced = next.clone();
+        self.write_settings(&settings)?;
+        Ok(next)
     }
 
     pub fn list_bins(&self) -> Result<Vec<Bin>, WorkspaceError> {
@@ -1940,5 +2038,106 @@ mod tests {
             fixture.manager.set_models_folder("relative/models"),
             Err(WorkspaceError::InvalidInput(_))
         ));
+    }
+
+    #[test]
+    fn advanced_settings_default_and_round_trip() {
+        let fixture = Fixture::new();
+        assert_eq!(
+            fixture
+                .manager
+                .advanced_settings()
+                .expect("default advanced settings"),
+            AdvancedSettings::default()
+        );
+
+        let saved = fixture
+            .manager
+            .update_advanced_settings(AdvancedSettings {
+                vram_cap_gib: Some(6.25),
+                unlock_ten_references: true,
+                endpoint_url: Some("http://127.0.0.1:7860/sdcpp/v1/".to_string()),
+            })
+            .expect("save advanced settings");
+        assert_eq!(saved.vram_cap_gib, Some(6.3));
+        assert!(saved.unlock_ten_references);
+        assert_eq!(saved.endpoint_url.as_deref(), Some("http://127.0.0.1:7860"));
+
+        let restored = WorkspaceManager::new(
+            fixture.settings_path.clone(),
+            fixture.default_models_dir.clone(),
+        );
+        assert_eq!(
+            restored
+                .advanced_settings()
+                .expect("restored advanced settings"),
+            saved
+        );
+
+        let value = serde_json::to_value(&saved).expect("serialized advanced settings");
+        assert_eq!(value["vramCapGib"], 6.3);
+        assert_eq!(value["unlockTenReferences"], true);
+        assert_eq!(value["endpointUrl"], "http://127.0.0.1:7860");
+    }
+
+    #[test]
+    fn advanced_settings_reject_unsafe_values() {
+        let fixture = Fixture::new();
+
+        for cap in [1.0, 25.0, f64::NAN, f64::INFINITY] {
+            assert!(matches!(
+                fixture.manager.update_advanced_settings(AdvancedSettings {
+                    vram_cap_gib: Some(cap),
+                    ..AdvancedSettings::default()
+                }),
+                Err(WorkspaceError::InvalidInput(_))
+            ));
+        }
+
+        for endpoint in [
+            "not-a-url",
+            "ftp://127.0.0.1:7860",
+            "http://127.0.0.1:7860/sdcpp/v1?x=1",
+            "http://127.0.0.1:7860/sdcpp/v1#fragment",
+        ] {
+            assert!(
+                matches!(
+                    fixture.manager.update_advanced_settings(AdvancedSettings {
+                        endpoint_url: Some(endpoint.to_string()),
+                        ..AdvancedSettings::default()
+                    }),
+                    Err(WorkspaceError::InvalidInput(_))
+                ),
+                "{endpoint} should be rejected"
+            );
+        }
+
+        let cleared = fixture
+            .manager
+            .update_advanced_settings(AdvancedSettings {
+                endpoint_url: Some("   ".to_string()),
+                ..AdvancedSettings::default()
+            })
+            .expect("blank endpoint clears the setting");
+        assert_eq!(cleared.endpoint_url, None);
+    }
+
+    #[test]
+    fn older_settings_files_default_the_advanced_section() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let settings_path = temporary.path().join("config").join("settings.json");
+        fs::create_dir_all(settings_path.parent().expect("settings parent"))
+            .expect("create config directory");
+        fs::write(
+            &settings_path,
+            br#"{"workspacePath": null, "modelsPath": null, "onboardingCompleted": false}"#,
+        )
+        .expect("write older settings");
+        let manager = WorkspaceManager::new(settings_path, temporary.path().join("models"));
+
+        assert_eq!(
+            manager.advanced_settings().expect("advanced defaults"),
+            AdvancedSettings::default()
+        );
     }
 }

@@ -1,12 +1,14 @@
 import type { EngineStatus } from "../lib/generation";
 import type { Bin } from "../lib/workspace";
 
-function engineLabel(status: EngineStatus | null): {
-  label: "Warm" | "Idle" | "Sleeping";
+interface EnginePill {
+  label: "Warm" | "Idle" | "Sleeping" | "External";
   description: string;
   dot: string;
   pulse: boolean;
-} {
+}
+
+function engineLabel(status: EngineStatus | null): EnginePill {
   if (status === null || !status.running) {
     return {
       label: "Sleeping",
@@ -51,6 +53,7 @@ export function StudioHeader({
   binsLocked,
   engineStatus,
   engineBusy,
+  externalEndpoint,
   onSelectBin,
   onNewBin,
   onFreeVram,
@@ -61,13 +64,22 @@ export function StudioHeader({
   binsLocked: boolean;
   engineStatus: EngineStatus | null;
   engineBusy: boolean;
+  externalEndpoint: boolean;
   onSelectBin: (binId: number | null) => void;
   onNewBin: () => void;
   onFreeVram: () => void;
   onOpenSettings: () => void;
 }) {
-  const engine = engineLabel(engineStatus);
-  const engineRunning = engineStatus?.running === true;
+  const engine: EnginePill = externalEndpoint
+    ? {
+        label: "External",
+        description:
+          "Generations go to your custom endpoint. The built-in engine is not used.",
+        dot: "bg-sky-600",
+        pulse: false,
+      }
+    : engineLabel(engineStatus);
+  const engineRunning = !externalEndpoint && engineStatus?.running === true;
 
   return (
     <header className="relative z-30 shrink-0 border-b border-stone-200/70 bg-[#f8f3ea]/90 backdrop-blur">
@@ -143,7 +155,9 @@ export function StudioHeader({
               disabled={!engineRunning || engineBusy}
               onClick={onFreeVram}
               title={
-                engineRunning
+                externalEndpoint
+                  ? "The custom endpoint manages its own engine."
+                  : engineRunning
                   ? "Stop the engine and release its VRAM now"
                   : "The engine is already sleeping."
               }

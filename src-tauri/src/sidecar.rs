@@ -1,5 +1,6 @@
 use std::ffi::OsString;
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -19,6 +20,15 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+const STARTUP_LOG_TAIL_BYTES: u64 = 16 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupFailure {
+    OutOfMemory,
+    CudaUnavailable,
+    ModelLoad,
+    Unknown,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum SidecarError {
@@ -27,7 +37,7 @@ pub enum SidecarError {
     #[error("The local image engine couldn't start.")]
     StartFailed(#[source] std::io::Error),
     #[error("The local image engine stopped before it was ready.")]
-    StartExited,
+    StartExited(StartupFailure),
     #[error("The local image engine didn't become ready in time.")]
     StartTimeout,
     #[error("We couldn't reserve a local port for the image engine.")]
@@ -53,14 +63,40 @@ impl From<SidecarError> for CommandError {
                         .to_string(),
                 ),
             ),
-            SidecarError::StartExited => (
-                "engineStartExited",
-                Some(
-                    "The engine closed while starting. Check the engine log and make sure the \
-                     NVIDIA driver supports CUDA."
-                        .to_string(),
+            SidecarError::StartExited(failure) => match failure {
+                StartupFailure::OutOfMemory => (
+                    "engineStartOutOfMemory",
+                    Some(
+                        "Close other GPU applications, lower the VRAM cap in Advanced settings, \
+                         then try again."
+                            .to_string(),
+                    ),
                 ),
-            ),
+                StartupFailure::CudaUnavailable => (
+                    "engineStartCudaUnavailable",
+                    Some(
+                        "Update or install a compatible NVIDIA driver with CUDA support, then \
+                         try again."
+                            .to_string(),
+                    ),
+                ),
+                StartupFailure::ModelLoad => (
+                    "engineStartModelFailed",
+                    Some(
+                        "Check that the model files are complete in the models folder, then \
+                         retry."
+                            .to_string(),
+                    ),
+                ),
+                StartupFailure::Unknown => (
+                    "engineStartExited",
+                    Some(
+                        "The engine closed while starting. Check the engine log and make sure \
+                         the NVIDIA driver supports CUDA."
+                            .to_string(),
+                    ),
+                ),
+            },
             SidecarError::StartTimeout => (
                 "engineStartTimeout",
                 Some(
@@ -250,7 +286,7 @@ impl SidecarManager {
             .connect_timeout(Duration::from_millis(500))
             .timeout(Duration::from_secs(2))
             .build()
-            .map_err(|_| SidecarError::StartExited)?;
+            .map_err(|_| SidecarError::StartExited(StartupFailure::Unknown))?;
         let started_at = Instant::now();
 
         loop {
@@ -270,7 +306,7 @@ impl SidecarManager {
                     {
                         state.running = None;
                     }
-                    return Err(SidecarError::StartExited);
+                    return Err(self.startup_failure());
                 }
             }
 
@@ -296,7 +332,17 @@ impl SidecarManager {
                 return Ok(base_url);
             }
         }
-        Err(SidecarError::StartExited)
+        Err(self.startup_failure())
+    }
+
+    fn startup_failure(&self) -> SidecarError {
+        let log = self
+            .inner
+            .log_path
+            .as_deref()
+            .and_then(read_log_tail)
+            .unwrap_or_default();
+        SidecarError::StartExited(classify_startup_log(&log))
     }
 
     pub async fn unload_model(&self) -> Result<(), SidecarError> {
@@ -527,6 +573,66 @@ fn add_flag(args: &mut Vec<OsString>, value: &str) {
     args.push(OsString::from(value));
 }
 
+fn read_log_tail(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(
+        length.saturating_sub(STARTUP_LOG_TAIL_BYTES),
+    ))
+    .ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn classify_startup_log(log: &str) -> StartupFailure {
+    let lower = log.to_lowercase();
+
+    if [
+        "out of memory",
+        "failed to allocate",
+        "allocation failed",
+        "insufficient memory",
+    ]
+    .iter()
+    .any(|pattern| lower.contains(pattern))
+    {
+        return StartupFailure::OutOfMemory;
+    }
+    if [
+        "failed to initialize cuda",
+        "cuda error",
+        "cuda driver",
+        "no cuda-capable device",
+        "cuda runtime",
+        "cuda failure",
+        "cuinit",
+        "driver version is insufficient",
+        "nvidia driver",
+        "libcuda",
+    ]
+    .iter()
+    .any(|pattern| lower.contains(pattern))
+    {
+        return StartupFailure::CudaUnavailable;
+    }
+    if [
+        "failed to load model",
+        "could not load model",
+        "invalid model",
+        "failed to open model",
+        "no such file or directory",
+        "unable to load model",
+    ]
+    .iter()
+    .any(|pattern| lower.contains(pattern))
+    {
+        return StartupFailure::ModelLoad;
+    }
+
+    StartupFailure::Unknown
+}
+
 fn format_vram_gib(bytes: u64) -> String {
     let gib = bytes as f64 / GIB;
     if (gib - gib.round()).abs() < 0.0001 {
@@ -731,5 +837,38 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
         manager.unload_model().await.expect("unload");
         assert!(!manager.status().running);
+    }
+
+    #[test]
+    fn startup_logs_are_classified_for_common_failures() {
+        assert_eq!(
+            classify_startup_log("CUDA error: out of memory"),
+            StartupFailure::OutOfMemory
+        );
+        assert_eq!(
+            classify_startup_log("ggml_cuda_init: failed to initialize CUDA: no device"),
+            StartupFailure::CudaUnavailable
+        );
+        assert_eq!(
+            classify_startup_log("failed to load model from /models/turbo.gguf"),
+            StartupFailure::ModelLoad
+        );
+        assert_eq!(
+            classify_startup_log("loaded CPU backend\n"),
+            StartupFailure::Unknown
+        );
+    }
+
+    #[test]
+    fn startup_failures_produce_actionable_error_codes() {
+        let memory: CommandError = SidecarError::StartExited(StartupFailure::OutOfMemory).into();
+        assert_eq!(memory.code, "engineStartOutOfMemory");
+
+        let cuda: CommandError = SidecarError::StartExited(StartupFailure::CudaUnavailable).into();
+        assert_eq!(cuda.code, "engineStartCudaUnavailable");
+        assert!(cuda.hint.expect("CUDA hint").contains("NVIDIA driver"));
+
+        let model: CommandError = SidecarError::StartExited(StartupFailure::ModelLoad).into();
+        assert_eq!(model.code, "engineStartModelFailed");
     }
 }

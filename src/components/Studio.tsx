@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useEngineStatus } from "../hooks/useEngineStatus";
+import { useAdvancedSettings } from "../hooks/useAdvancedSettings";
 import { useHardwareProbe } from "../hooks/useHardwareProbe";
 import { useImageGeneration } from "../hooks/useImageGeneration";
 import { useQualityModel } from "../hooks/useQualityModel";
@@ -10,6 +11,10 @@ import {
 } from "../lib/errors";
 import type { GenerateImageInput } from "../lib/generation";
 import type { HardwareReport, TierPolicy } from "../lib/hardware";
+import {
+  UNLOCKED_REFERENCE_LIMIT,
+  type AdvancedSettings,
+} from "../lib/advanced";
 import {
   aspectRatioById,
   aspectRatioForSize,
@@ -167,11 +172,17 @@ function StudioWorkspace({
   const generation = useImageGeneration();
   const quality = useQualityModel();
   const engine = useEngineStatus();
+  const advanced = useAdvancedSettings();
   const generating = generation.state.status === "generating";
+  const endpointActive = advanced.settings.endpointUrl !== null;
+  const qualityManaged = !endpointActive;
+  const referenceLimit = advanced.settings.unlockTenReferences
+    ? UNLOCKED_REFERENCE_LIMIT
+    : tier.maxReferences;
 
   const qualityPending =
-    mode === "quality" && quality.state.status !== "ready";
-  const referenceLimitReached = references.length >= tier.maxReferences;
+    qualityManaged && mode === "quality" && quality.state.status !== "ready";
+  const referenceLimitReached = references.length >= referenceLimit;
   const brushDisabled = generating || qualityPending;
 
   useEffect(() => {
@@ -184,6 +195,16 @@ function StudioWorkspace({
     }, 1200);
     return () => window.clearTimeout(timeout);
   }, [generating, engine.refresh]);
+
+  useEffect(() => {
+    if (
+      qualityManaged &&
+      mode === "quality" &&
+      quality.state.status === "idle"
+    ) {
+      void quality.ensure();
+    }
+  }, [qualityManaged, mode, quality.state.status]);
 
   async function refreshBins() {
     try {
@@ -257,7 +278,11 @@ function StudioWorkspace({
       generation.clearFailure();
     }
     setMode(next);
-    if (next === "quality" && quality.state.status !== "ready") {
+    if (
+      next === "quality" &&
+      qualityManaged &&
+      quality.state.status !== "ready"
+    ) {
       void quality.ensure();
     }
   }
@@ -290,10 +315,10 @@ function StudioWorkspace({
       return;
     }
 
-    const remaining = Math.max(0, tier.maxReferences - references.length);
+    const remaining = Math.max(0, referenceLimit - references.length);
     if (remaining === 0) {
       setReferenceNotice(
-        `This GPU supports up to ${tier.maxReferences} reference images. Remove one to add another.`,
+        `This setup supports up to ${referenceLimit} reference images. Remove one to add another.`,
       );
       return;
     }
@@ -314,7 +339,7 @@ function StudioWorkspace({
       for (const path of accepted) {
         if (
           !next.includes(path) &&
-          next.length < tier.maxReferences
+          next.length < referenceLimit
         ) {
           next.push(path);
         }
@@ -323,7 +348,7 @@ function StudioWorkspace({
     });
     if (accepted.length < unique.length) {
       setReferenceNotice(
-        `Only ${accepted.length} of ${unique.length} images fit. This GPU supports up to ${tier.maxReferences} reference images.`,
+        `Only ${accepted.length} of ${unique.length} images fit. This setup supports up to ${referenceLimit} reference images.`,
       );
     }
   }
@@ -413,6 +438,9 @@ function StudioWorkspace({
   }
 
   function requestFreeVram() {
+    if (endpointActive) {
+      return;
+    }
     if (engine.busy || engine.status?.running !== true) {
       return;
     }
@@ -427,6 +455,25 @@ function StudioWorkspace({
     }
   }
 
+  function advancedSaved(next: AdvancedSettings) {
+    advanced.apply(next);
+    const nextLimit = next.unlockTenReferences
+      ? UNLOCKED_REFERENCE_LIMIT
+      : tier.maxReferences;
+    if (references.length > nextLimit) {
+      setReferences(references.slice(0, nextLimit));
+      setReferenceNotice(
+        `The reference limit is now ${nextLimit}. Extra references were removed.`,
+      );
+    } else {
+      setReferenceNotice(null);
+    }
+    if (next.endpointUrl !== null && loras.length > 0) {
+      setLoras([]);
+    }
+    void engine.refresh();
+  }
+
   return (
     <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-[#f6f1e7] text-stone-900">
       <StudioHeader
@@ -435,6 +482,7 @@ function StudioWorkspace({
         binsLocked={generating}
         engineStatus={engine.status}
         engineBusy={engine.busy}
+        externalEndpoint={endpointActive}
         onSelectBin={selectBin}
         onNewBin={() => setNewBinOpen(true)}
         onFreeVram={requestFreeVram}
@@ -456,6 +504,12 @@ function StudioWorkspace({
             <InlineError
               failure={engine.failure}
               onRetry={() => void engine.refresh()}
+            />
+          )}
+          {advanced.failure !== null && (
+            <InlineError
+              failure={advanced.failure}
+              onRetry={() => void advanced.refresh()}
             />
           )}
           <Gallery
@@ -484,15 +538,17 @@ function StudioWorkspace({
         prompt={prompt}
         onPromptChange={setPrompt}
         references={references}
-        maxReferences={tier.maxReferences}
+        maxReferences={referenceLimit}
         referenceNotice={referenceNotice}
         onAddReferences={(paths) => void addReferences(paths)}
         onRemoveReference={removeReference}
         loras={loras}
         onLorasChange={setLoras}
+        lorasDisabled={endpointActive}
         mode={mode}
         onModeChange={selectMode}
         qualityState={quality.state}
+        qualityManaged={qualityManaged}
         onRetryQuality={() => void quality.ensure()}
         aspectRatio={aspectRatio}
         onAspectRatioChange={setAspectRatio}
@@ -544,10 +600,11 @@ function StudioWorkspace({
           workspacePath={workspace.path}
           modelsPath={modelsPath}
           gpuName={report.gpu?.name ?? null}
-          tierLabel={tier.label}
+          tier={tier}
           locked={generating}
           onClose={() => setSettingsOpen(false)}
           onBinsChanged={() => void refreshBins()}
+          onAdvancedSaved={advancedSaved}
         />
       )}
 

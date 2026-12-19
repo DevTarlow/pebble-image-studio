@@ -159,9 +159,11 @@ export function PromptBar({
   onRemoveReference,
   loras,
   onLorasChange,
+  lorasDisabled,
   mode,
   onModeChange,
   qualityState,
+  qualityManaged,
   onRetryQuality,
   aspectRatio,
   onAspectRatioChange,
@@ -180,9 +182,11 @@ export function PromptBar({
   onRemoveReference: (path: string) => void;
   loras: LoraAttachment[];
   onLorasChange: (loras: LoraAttachment[]) => void;
+  lorasDisabled: boolean;
   mode: GenerationMode;
   onModeChange: (mode: GenerationMode) => void;
   qualityState: QualityModelState;
+  qualityManaged: boolean;
   onRetryQuality: () => void;
   aspectRatio: AspectRatioId;
   onAspectRatioChange: (ratio: AspectRatioId) => void;
@@ -200,14 +204,23 @@ export function PromptBar({
 
   const generating = generationState.status === "generating";
   const atCap = references.length >= maxReferences;
-  const qualityPending = mode === "quality" && qualityState.status !== "ready";
+  const qualityPending =
+    qualityManaged && mode === "quality" && qualityState.status !== "ready";
   const qualityWorking =
-    qualityState.status === "checking" || qualityState.status === "downloading";
+    qualityManaged &&
+    (qualityState.status === "checking" ||
+      qualityState.status === "downloading");
 
   const addReferencesRef = useRef(onAddReferences);
   addReferencesRef.current = onAddReferences;
   const blockedRef = useRef(generating);
   blockedRef.current = generating;
+
+  useEffect(() => {
+    if (lorasDisabled) {
+      setLoraOpen(false);
+    }
+  }, [lorasDisabled]);
 
   useEffect(() => {
     if (!loraOpen) {
@@ -353,7 +366,8 @@ export function PromptBar({
           )}
 
           <div className="flex flex-col gap-3">
-            {mode === "quality" &&
+            {qualityManaged &&
+              mode === "quality" &&
               qualityState.status !== "ready" &&
               qualityState.status !== "idle" && (
                 <QualityStrip
@@ -391,7 +405,7 @@ export function PromptBar({
                     role="tooltip"
                     className="pointer-events-none absolute bottom-full left-0 z-40 mb-2 w-64 rounded-2xl bg-stone-900 px-3 py-2 text-[11px] leading-4 text-stone-100 opacity-0 shadow-xl transition-opacity group-hover:opacity-100"
                   >
-                    This GPU supports up to {maxReferences} reference images.
+                    This setup supports up to {maxReferences} reference images.
                     Remove one before adding another.
                   </span>
                 )}
@@ -477,7 +491,11 @@ export function PromptBar({
                   disabled={generating}
                   aria-pressed={mode === "quality"}
                   onClick={() => onModeChange("quality")}
-                  title="Uses the base model for finer detail. It downloads once on first use."
+                  title={
+                    qualityManaged
+                      ? "Uses the base model for finer detail. It downloads once on first use."
+                      : "Uses the longer sampling schedule for extra detail."
+                  }
                   className={`relative h-8 rounded-full px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 ${
                     mode === "quality"
                       ? "bg-white text-stone-900 shadow-sm"
@@ -485,13 +503,13 @@ export function PromptBar({
                   }`}
                 >
                   High Quality
-                  {qualityWorking && (
+                  {qualityManaged && qualityWorking && (
                     <span
                       aria-label="High Quality model preparing"
                       className="absolute -right-0.5 -top-0.5 size-2 animate-pulse rounded-full bg-amber-500 motion-reduce:animate-none"
                     />
                   )}
-                  {qualityState.status === "failed" && (
+                  {qualityManaged && qualityState.status === "failed" && (
                     <span
                       aria-label="High Quality model download failed"
                       className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-red-500"
@@ -522,10 +540,15 @@ export function PromptBar({
               <div className="relative" ref={loraContainer}>
                 <button
                   type="button"
-                  disabled={generating}
+                  disabled={generating || lorasDisabled}
                   aria-expanded={loraOpen}
                   onClick={() => setLoraOpen((current) => !current)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-stone-300/80 bg-white/70 px-3.5 text-xs font-medium text-stone-600 transition-colors hover:border-stone-400 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+                  title={
+                    lorasDisabled
+                      ? "LoRA attachments are available with the built-in engine."
+                      : undefined
+                  }
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-stone-300/80 bg-white/70 px-3.5 text-xs font-medium text-stone-600 transition-colors hover:border-stone-400 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   + LoRA
                   {loras.length > 0 && (

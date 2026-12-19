@@ -18,9 +18,9 @@ use models::{ModelDownloadEvent, ModelDownloadGate, ModelPlan, ModelsError};
 use sidecar::{EngineStatus, SidecarManager, IDLE_TIMEOUT};
 use tauri::{AppHandle, Emitter, Manager, State};
 use workspace::{
-    Bin, DeleteGenerationInput, DeleteGenerationResult, Generation, GenerationChanges,
-    GenerationMode, ListGenerations, NewGeneration, WorkspaceError, WorkspaceManager,
-    WorkspaceSnapshot,
+    normalize_endpoint_url, AdvancedSettings, Bin, DeleteGenerationInput, DeleteGenerationResult,
+    Generation, GenerationChanges, GenerationMode, ListGenerations, NewGeneration, WorkspaceError,
+    WorkspaceManager, WorkspaceSnapshot,
 };
 
 /// Thin IPC wrapper. The probe performs blocking driver and OS calls, so it
@@ -149,6 +149,86 @@ async fn open_workspace(
     let snapshot = run_workspace_task(move || workspace.open_workspace(&path)).await?;
     allow_workspace_scope(&app, &snapshot)?;
     Ok(snapshot)
+}
+
+#[tauri::command]
+async fn get_advanced_settings(
+    workspace: State<'_, WorkspaceManager>,
+) -> Result<AdvancedSettings, CommandError> {
+    let workspace = workspace.inner().clone();
+    run_workspace_task(move || workspace.advanced_settings()).await
+}
+
+#[tauri::command]
+async fn update_advanced_settings(
+    settings: AdvancedSettings,
+    workspace: State<'_, WorkspaceManager>,
+    sidecar: State<'_, SidecarManager>,
+) -> Result<AdvancedSettings, CommandError> {
+    let workspace_manager = workspace.inner().clone();
+    let previous_manager = workspace_manager.clone();
+    let previous = run_workspace_task(move || previous_manager.advanced_settings()).await?;
+    let update_manager = workspace_manager.clone();
+    let saved =
+        run_workspace_task(move || update_manager.update_advanced_settings(settings)).await?;
+
+    if previous.vram_cap_gib != saved.vram_cap_gib || previous.endpoint_url != saved.endpoint_url {
+        let _ = sidecar.unload_model().await;
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn test_endpoint(url: String) -> Result<(), CommandError> {
+    let Some(base_url) = normalize_endpoint_url(&url).map_err(CommandError::from)? else {
+        return Err(CommandError::new(
+            "endpointMissing",
+            "Enter an endpoint URL first.",
+            Some("Use an address such as http://127.0.0.1:7860.".to_string()),
+        ));
+    };
+
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|_| {
+            CommandError::new(
+                "endpointCheckFailed",
+                "We couldn't prepare the endpoint check.",
+                Some("Try the check again.".to_string()),
+            )
+        })?;
+    let response = client
+        .get(format!("{base_url}/sdcpp/v1/models/status"))
+        .send()
+        .await
+        .map_err(|_| {
+            CommandError::new(
+                "endpointUnreachable",
+                "We couldn't reach that endpoint.",
+                Some(
+                    "Check that the address is correct, the server is running, and it is \
+                     reachable from this PC."
+                        .to_string(),
+                ),
+            )
+        })?;
+
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(CommandError::new(
+            "endpointUnhealthy",
+            format!("The endpoint answered with HTTP {}.", response.status()),
+            Some(
+                "Check that it is a compatible sd-server endpoint and that its model is \
+                 available."
+                    .to_string(),
+            ),
+        ))
+    }
 }
 
 #[tauri::command]
@@ -485,6 +565,9 @@ pub fn run() {
             probe_hardware,
             get_workspace,
             open_workspace,
+            get_advanced_settings,
+            update_advanced_settings,
+            test_endpoint,
             list_bins,
             create_bin,
             rename_bin,
