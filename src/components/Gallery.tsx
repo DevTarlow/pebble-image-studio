@@ -1,14 +1,30 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent,
+} from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
-import type { CommandFailure } from "../lib/errors";
-import { joinPath } from "../lib/studio";
-import { ensureGenerationThumbnail, type Generation } from "../lib/workspace";
+import { copyImageFileToClipboard } from "../lib/clipboard";
+import { describeCommandFailure, type CommandFailure } from "../lib/errors";
+import { GENERATION_DRAG_TYPE, joinPath } from "../lib/studio";
+import {
+  deleteGeneration,
+  ensureGenerationThumbnail,
+  type Bin,
+  type Generation,
+} from "../lib/workspace";
 import { InlineError } from "./InlineError";
+import { Modal } from "./Modal";
 
 const MASONRY_GAP = 12;
 const MASONRY_ROW = 1;
 const GALLERY_PAGE_SIZE = 60;
+
+const CARD_ACTION_BUTTON =
+  "pointer-events-auto flex size-8 items-center justify-center rounded-full bg-white/90 text-slate-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50";
 
 function columnCountForWidth(width: number): number {
   if (width >= 1024) {
@@ -29,30 +45,53 @@ function rowSpanForHeight(height: number): number {
 
 function GalleryCard({
   generation,
+  binName,
   workspacePath,
   columnWidth,
   actionsDisabled,
   referenceLimitReached,
+  selectionActive,
+  selected,
+  onToggleSelect,
   onOpen,
   onReusePrompt,
   onUseReference,
   onBrushEdit,
+  onDragStart,
   brushDisabled,
 }: {
   generation: Generation;
+  binName: string | null;
   workspacePath: string;
   columnWidth: number;
   actionsDisabled: boolean;
   referenceLimitReached: boolean;
+  selectionActive: boolean;
+  selected: boolean;
+  onToggleSelect: (id: number) => void;
   onOpen: (generation: Generation) => void;
   onReusePrompt: (generation: Generation) => void;
   onUseReference: (generation: Generation) => void;
   onBrushEdit: (generation: Generation) => void;
+  onDragStart: (event: DragEvent, generation: Generation) => void;
   brushDisabled: boolean;
 }) {
   const filePath = joinPath(workspacePath, generation.filename);
   const fullSrc = convertFileSrc(filePath);
   const [thumbnailSrc, setThumbnailSrc] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">(
+    "idle",
+  );
+  const copyTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimer.current !== null) {
+        window.clearTimeout(copyTimer.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -79,16 +118,55 @@ function GalleryCard({
     ? `${generation.prompt.slice(0, 72)}…`
     : generation.prompt;
 
+  async function copyImage() {
+    if (copyTimer.current !== null) {
+      window.clearTimeout(copyTimer.current);
+      copyTimer.current = null;
+    }
+    try {
+      await copyImageFileToClipboard(workspacePath, generation.filename);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("failed");
+    }
+    copyTimer.current = window.setTimeout(() => {
+      setCopyStatus("idle");
+      copyTimer.current = null;
+    }, 2000);
+  }
+
   return (
     <article
-      className="group relative gallery-card"
+      className={`group relative gallery-card ${dragging ? "opacity-40" : ""}`}
       style={{ gridRowEnd: `span ${rowSpan}` }}
+      draggable={!actionsDisabled}
+      onDragStart={(event) => {
+        setDragging(true);
+        onDragStart(event, generation);
+      }}
+      onDragEnd={() => setDragging(false)}
     >
-      <div className="relative overflow-hidden rounded-2xl border border-white/70 bg-white/60 shadow-[0_12px_35px_-24px_rgba(62,51,38,0.5)]">
+      <div
+        className={`relative overflow-hidden rounded-2xl border bg-white/60 shadow-[0_12px_35px_-24px_rgba(62,51,38,0.5)] ${
+          selected
+            ? "border-amber-500 ring-2 ring-amber-500/50"
+            : "border-white/70"
+        }`}
+      >
         <button
           type="button"
-          onClick={() => onOpen(generation)}
-          aria-label={`Open image: ${preview}`}
+          onClick={() => {
+            if (selectionActive) {
+              onToggleSelect(generation.id);
+            } else {
+              onOpen(generation);
+            }
+          }}
+          aria-label={
+            selectionActive
+              ? `${selected ? "Deselect" : "Select"} image: ${preview}`
+              : `Open image: ${preview}`
+          }
           className="checkerboard block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600"
         >
           <img
@@ -98,19 +176,139 @@ function GalleryCard({
             height={generation.height}
             loading="lazy"
             decoding="async"
+            draggable={false}
             onError={() => setThumbnailSrc(null)}
             className="block h-auto w-full transition-transform duration-500 ease-out group-hover:scale-[1.025] motion-reduce:transition-none"
           />
         </button>
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-center gap-1.5 bg-gradient-to-t from-slate-950/80 via-slate-950/45 to-transparent px-2.5 pb-2.5 pt-10 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
+        <label
+          className={`absolute left-2 top-2 z-10 flex size-7 items-center justify-center rounded-full bg-white/90 shadow-sm transition-opacity ${
+            selectionActive
+              ? "opacity-100"
+              : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+          }`}
+        >
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={() => onToggleSelect(generation.id)}
+            aria-label={`Select image: ${preview}`}
+            className="size-4 accent-amber-700"
+          />
+        </label>
+
+        {binName !== null && (
+          <span className="pointer-events-none absolute right-2 top-2 z-10 inline-flex max-w-[65%] items-center gap-1 rounded-full bg-white/90 py-1 pl-2 pr-2.5 text-[11px] font-medium text-slate-700 shadow-sm backdrop-blur transition-opacity duration-200 group-hover:opacity-0 group-focus-within:opacity-0">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              className="size-3 shrink-0"
+            >
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            </svg>
+            <span className="truncate">{binName}</span>
+          </span>
+        )}
+        <span role="status" className="sr-only">
+          {copyStatus === "copied"
+            ? "Image copied to clipboard"
+            : copyStatus === "failed"
+              ? "Copying the image to the clipboard failed"
+              : ""}
+        </span>
+
+        <div
+          className={`pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-center gap-1.5 bg-gradient-to-t from-slate-950/80 via-slate-950/45 to-transparent px-2.5 pb-2.5 pt-10 transition-opacity duration-200 ${
+            copyStatus !== "idle"
+              ? "opacity-100"
+              : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => void copyImage()}
+            aria-label={`Copy image to clipboard: ${preview}`}
+            title="Copy image to clipboard"
+            className={`${CARD_ACTION_BUTTON} ${
+              copyStatus === "copied"
+                ? "text-emerald-600"
+                : copyStatus === "failed"
+                  ? "text-red-600"
+                  : ""
+            }`}
+          >
+            {copyStatus === "copied" ? (
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                className="size-4"
+              >
+                <path d="M20 6L9 17l-5-5" />
+              </svg>
+            ) : copyStatus === "failed" ? (
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+                className="size-4"
+              >
+                <path d="M18 6L6 18M6 6l12 12" />
+              </svg>
+            ) : (
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                className="size-4"
+              >
+                <rect x="9" y="9" width="12" height="12" rx="2" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </svg>
+            )}
+          </button>
           <button
             type="button"
             disabled={actionsDisabled}
             onClick={() => onReusePrompt(generation)}
-            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[13px] font-medium text-slate-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+            title={
+              actionsDisabled
+                ? "Wait for the current generation to finish."
+                : "Reuse prompt"
+            }
+            aria-label={`Reuse prompt: ${preview}`}
+            className={CARD_ACTION_BUTTON}
           >
-            Reuse prompt
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              className="size-4"
+            >
+              <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              <path d="M8 8h8M8 12h5" />
+            </svg>
           </button>
           <button
             type="button"
@@ -119,11 +317,25 @@ function GalleryCard({
             title={
               referenceLimitReached
                 ? "Reference limit reached for this GPU."
-                : "Add this image as a reference"
+                : "Use as reference"
             }
-            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[13px] font-medium text-slate-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label={`Use as reference: ${preview}`}
+            className={CARD_ACTION_BUTTON}
           >
-            Use as reference
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              className="size-4"
+            >
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <circle cx="9" cy="9" r="2" />
+              <path d="M21 15l-5-5L5 21" />
+            </svg>
           </button>
           <button
             type="button"
@@ -132,11 +344,24 @@ function GalleryCard({
             title={
               brushDisabled
                 ? "Wait for the current generation to finish."
-                : "Paint an area and describe a change"
+                : "Brush edit"
             }
-            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[13px] font-medium text-slate-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+            aria-label={`Brush edit: ${preview}`}
+            className={CARD_ACTION_BUTTON}
           >
-            Brush edit
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              className="size-4"
+            >
+              <path d="m9.06 11.9 8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08" />
+              <path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z" />
+            </svg>
           </button>
         </div>
       </div>
@@ -146,10 +371,12 @@ function GalleryCard({
 
 export function Gallery({
   generations,
+  bins,
   status,
   failure,
   workspacePath,
   onRetry,
+  onChanged,
   onOpen,
   onReusePrompt,
   onUseReference,
@@ -160,10 +387,12 @@ export function Gallery({
   activeBinName,
 }: {
   generations: Generation[];
+  bins: Bin[];
   status: "loading" | "ready" | "failed";
   failure: CommandFailure | null;
   workspacePath: string;
   onRetry: () => void;
+  onChanged: () => void;
   onOpen: (generation: Generation) => void;
   onReusePrompt: (generation: Generation) => void;
   onUseReference: (generation: Generation) => void;
@@ -177,10 +406,86 @@ export function Gallery({
   const [columnCount, setColumnCount] = useState(2);
   const [columnWidth, setColumnWidth] = useState(0);
   const [visibleCount, setVisibleCount] = useState(GALLERY_PAGE_SIZE);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<number>>(
+    new Set<number>(),
+  );
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteFailure, setDeleteFailure] = useState<CommandFailure | null>(
+    null,
+  );
 
   useEffect(() => {
     setVisibleCount(GALLERY_PAGE_SIZE);
+    setSelectedIds(new Set<number>());
+    setConfirmOpen(false);
   }, [activeBinName]);
+
+  useEffect(() => {
+    setSelectedIds((current) => {
+      if (current.size === 0) {
+        return current;
+      }
+      const present = new Set(generations.map((generation) => generation.id));
+      const next = new Set([...current].filter((id) => present.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [generations]);
+
+  const selectionActive = selectedIds.size > 0;
+  const binNames = new Map(bins.map((bin) => [bin.id, bin.name]));
+
+  function toggleSelect(id: number) {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }
+
+  function handleDragStart(event: DragEvent, generation: Generation) {
+    if (actionsDisabled) {
+      event.preventDefault();
+      return;
+    }
+    // Dragging a selected card moves the whole selection; any other card
+    // drags alone.
+    const ids =
+      selectionActive && selectedIds.has(generation.id)
+        ? [...selectedIds]
+        : [generation.id];
+    const payload = ids.map((id) => ({
+      id,
+      binId: generations.find((entry) => entry.id === id)?.binId ?? null,
+    }));
+    event.dataTransfer.setData(GENERATION_DRAG_TYPE, JSON.stringify(payload));
+    event.dataTransfer.effectAllowed = "move";
+  }
+
+  async function deleteSelected() {
+    setDeleting(true);
+    setDeleteFailure(null);
+    let failed = false;
+    for (const id of [...selectedIds]) {
+      try {
+        await deleteGeneration({ id, deleteFile: true });
+      } catch (error: unknown) {
+        failed = true;
+        setDeleteFailure(describeCommandFailure(error));
+      }
+    }
+    setDeleting(false);
+    setSelectedIds(new Set<number>());
+    onChanged();
+    if (!failed) {
+      setConfirmOpen(false);
+    }
+  }
 
   useLayoutEffect(() => {
     const element = gridRef.current;
@@ -251,7 +556,7 @@ export function Gallery({
           <h2 className="mt-5 font-serif text-3xl font-medium tracking-tight text-slate-950">
             {activeBinName === null
               ? "Nothing here yet."
-              : "This bin is still empty."}
+              : "This bucket is still empty."}
           </h2>
           <p className="mt-3 max-w-md text-sm leading-6 text-slate-600">
             Write a prompt below and press Generate. Your PNGs will land here,
@@ -273,6 +578,53 @@ export function Gallery({
             </span>
           </h2>
         </div>
+        {selectionActive && (
+          <div className="flex items-center gap-2">
+            <span className="text-[13px] tabular-nums text-slate-500">
+              {selectedIds.size} selected
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set<number>())}
+              className="rounded-full px-2.5 py-1 text-xs font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={actionsDisabled}
+              onClick={() => {
+                setPendingCount(selectedIds.size);
+                setDeleteFailure(null);
+                setConfirmOpen(true);
+              }}
+              title={
+                actionsDisabled
+                  ? "Wait for the current generation to finish."
+                  : `Delete ${selectedIds.size} selected ${
+                      selectedIds.size === 1 ? "image" : "images"
+                    }`
+              }
+              aria-label={`Delete ${selectedIds.size} selected ${
+                selectedIds.size === 1 ? "image" : "images"
+              }`}
+              className="flex size-9 items-center justify-center rounded-full text-red-600 transition-colors hover:bg-red-50 hover:text-red-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                className="size-4"
+              >
+                <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" />
+              </svg>
+            </button>
+          </div>
+        )}
       </div>
       <div
         ref={gridRef}
@@ -286,14 +638,23 @@ export function Gallery({
           <GalleryCard
             key={generation.id}
             generation={generation}
+            binName={
+              generation.binId === null
+                ? null
+                : (binNames.get(generation.binId) ?? null)
+            }
             workspacePath={workspacePath}
             columnWidth={columnWidth}
             actionsDisabled={actionsDisabled}
             referenceLimitReached={referenceLimitReached}
+            selectionActive={selectionActive}
+            selected={selectedIds.has(generation.id)}
+            onToggleSelect={toggleSelect}
             onOpen={onOpen}
             onReusePrompt={onReusePrompt}
             onUseReference={onUseReference}
             onBrushEdit={onBrushEdit}
+            onDragStart={handleDragStart}
             brushDisabled={brushDisabled}
           />
         ))}
@@ -311,6 +672,55 @@ export function Gallery({
             more of {generations.length}
           </button>
         </div>
+      )}
+
+      {confirmOpen && (
+        <Modal
+          title={`Delete ${pendingCount} ${
+            pendingCount === 1 ? "image" : "images"
+          }?`}
+          subtitle="This cannot be undone."
+          onClose={() => {
+            if (!deleting) {
+              setConfirmOpen(false);
+            }
+          }}
+          width="max-w-md"
+        >
+          <div className="p-5 sm:p-6">
+            <p className="text-sm leading-6 text-slate-600">
+              The selected PNG files will be permanently removed from your
+              workspace folder and from Pebble.
+            </p>
+            {deleteFailure !== null && (
+              <div className="mt-3">
+                <InlineError failure={deleteFailure} />
+              </div>
+            )}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmOpen(false)}
+                className="rounded-full border border-slate-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting || selectedIds.size === 0}
+                onClick={() => void deleteSelected()}
+                className="rounded-full bg-red-700 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {deleting
+                  ? "Deleting…"
+                  : `Delete ${pendingCount} ${
+                      pendingCount === 1 ? "image" : "images"
+                    }`}
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );

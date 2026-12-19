@@ -1,5 +1,4 @@
 import type { EngineStatus } from "../lib/generation";
-import type { Bin } from "../lib/workspace";
 
 interface EnginePill {
   label: "Warm" | "Idle" | "Sleeping" | "External";
@@ -48,25 +47,23 @@ function engineLabel(status: EngineStatus | null): EnginePill {
 }
 
 export function StudioHeader({
-  bins,
-  activeBinId,
   binsLocked,
+  bucketsOpen,
   engineStatus,
   engineBusy,
   externalEndpoint,
-  onSelectBin,
   onNewBin,
+  onToggleBuckets,
   onFreeVram,
   onOpenSettings,
 }: {
-  bins: Bin[];
-  activeBinId: number | null;
   binsLocked: boolean;
+  bucketsOpen: boolean;
   engineStatus: EngineStatus | null;
   engineBusy: boolean;
   externalEndpoint: boolean;
-  onSelectBin: (binId: number | null) => void;
   onNewBin: () => void;
+  onToggleBuckets: () => void;
   onFreeVram: () => void;
   onOpenSettings: () => void;
 }) {
@@ -102,34 +99,22 @@ export function StudioHeader({
         />
 
         <div className="flex min-w-0 items-center gap-2">
-          <label className="sr-only" htmlFor="studio-bin">
-            Project bin
-          </label>
-          <select
-            id="studio-bin"
-            value={activeBinId === null ? "all" : String(activeBinId)}
-            disabled={binsLocked}
-            onChange={(event) =>
-              onSelectBin(
-                event.target.value === "all" ? null : Number(event.target.value),
-              )
-            }
-            className="h-9 w-36 truncate rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 sm:w-44"
-          >
-            <option value="all">All images</option>
-            {bins.map((bin) => (
-              <option key={bin.id} value={String(bin.id)}>
-                {bin.name}
-              </option>
-            ))}
-          </select>
           <button
             type="button"
             disabled={binsLocked}
             onClick={onNewBin}
             className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <span aria-hidden="true">+</span> New Bin
+            <span aria-hidden="true">+</span> New Bucket
+          </button>
+          <button
+            type="button"
+            aria-expanded={bucketsOpen}
+            aria-controls="bucket-bar"
+            onClick={onToggleBuckets}
+            className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+          >
+            {bucketsOpen ? "Hide Buckets" : "View Buckets"}
           </button>
         </div>
 

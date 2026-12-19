@@ -1,8 +1,11 @@
+import { useState } from "react";
+
 import { useHardwareProbe } from "../hooks/useHardwareProbe";
 import { useStudioWorkspace } from "../hooks/useStudioWorkspace";
 import type { HardwareProfile, HardwareReport } from "../lib/hardware";
 import type { WorkspaceInfo } from "../lib/workspace";
 import { BrushEditModal } from "./BrushEditModal";
+import { BucketBar } from "./BucketBar";
 import { Gallery } from "./Gallery";
 import { InlineError } from "./InlineError";
 import { Lightbox } from "./Lightbox";
@@ -107,6 +110,7 @@ function StudioWorkspace({
   report: HardwareReport;
   profile: HardwareProfile;
 }) {
+  const [bucketsOpen, setBucketsOpen] = useState(false);
   const {
     bins,
     activeBinId,
@@ -162,17 +166,25 @@ function StudioWorkspace({
   return (
     <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-canvas text-slate-900">
       <StudioHeader
-        bins={bins}
-        activeBinId={activeBinId}
         binsLocked={generating}
+        bucketsOpen={bucketsOpen}
         engineStatus={engine.status}
         engineBusy={engine.busy}
         externalEndpoint={endpointActive}
-        onSelectBin={selectBin}
         onNewBin={() => setNewBinOpen(true)}
+        onToggleBuckets={() => setBucketsOpen((current) => !current)}
         onFreeVram={requestFreeVram}
         onOpenSettings={() => setSettingsOpen(true)}
       />
+
+      {bucketsOpen && (
+        <BucketBar
+          bins={bins}
+          activeBinId={activeBinId}
+          onSelectBin={selectBin}
+          onChanged={refreshGallery}
+        />
+      )}
 
       <main
         ref={galleryScroll}
@@ -199,10 +211,12 @@ function StudioWorkspace({
           )}
           <Gallery
             generations={generations}
+            bins={bins}
             status={galleryStatus}
             failure={galleryFailure}
             workspacePath={workspace.path}
             onRetry={refreshGallery}
+            onChanged={refreshGallery}
             onOpen={setSelectedGeneration}
             onReusePrompt={reusePrompt}
             onUseReference={useGenerationAsReference}

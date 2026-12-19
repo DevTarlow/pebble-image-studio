@@ -58,3 +58,36 @@ export function formatCreatedAt(value: string): string {
     timeStyle: "short",
   }).format(date);
 }
+
+/** Custom drag-and-drop payload type for moving gallery images into buckets. */
+export const GENERATION_DRAG_TYPE = "application/x-pebble-generations";
+
+export interface DraggedGenerationRef {
+  id: number;
+  binId: number | null;
+}
+
+export function parseDraggedGenerations(
+  data: DataTransfer,
+): DraggedGenerationRef[] {
+  const raw = data.getData(GENERATION_DRAG_TYPE);
+  if (raw.length === 0) {
+    return [];
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed.filter(
+      (entry): entry is DraggedGenerationRef =>
+        typeof entry === "object" &&
+        entry !== null &&
+        typeof (entry as DraggedGenerationRef).id === "number" &&
+        ((entry as DraggedGenerationRef).binId === null ||
+          typeof (entry as DraggedGenerationRef).binId === "number"),
+    );
+  } catch {
+    return [];
+  }
+}

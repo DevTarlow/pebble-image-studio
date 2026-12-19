@@ -276,44 +276,32 @@ export function PromptBar({
           <div className="flex flex-col gap-3">
             <GenerationStatus state={generationState} />
 
-            <div className="flex flex-wrap items-center gap-2">
-              {references.map((path) => (
-                <ReferenceChip
-                  key={path}
-                  path={path}
-                  disabled={generating}
-                  onRemove={onRemoveReference}
-                />
-              ))}
-              <button
-                type="button"
-                disabled={generating || atCap}
-                onClick={() => void pickReferences()}
-                aria-describedby={atCap ? "reference-cap-help" : undefined}
-                className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-dashed border-slate-300 bg-white/50 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-amber-600 hover:bg-white hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <span aria-hidden="true" className="text-sm leading-none">
-                  +
-                </span>
-                Ref
-              </button>
-              {atCap && (
-                <span
-                  id="reference-cap-help"
-                  className="text-[13px] leading-5 text-slate-500"
-                >
-                  {maxReferences === 1
-                    ? "One reference maximum. Remove it to add a different one."
-                    : `Up to ${maxReferences} references. Remove one to add another.`}
-                </span>
-              )}
-              {references.length > 0 && (
+            {references.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {references.map((path) => (
+                  <ReferenceChip
+                    key={path}
+                    path={path}
+                    disabled={generating}
+                    onRemove={onRemoveReference}
+                  />
+                ))}
+                {atCap && (
+                  <span
+                    id="reference-cap-help"
+                    className="text-[13px] leading-5 text-slate-500"
+                  >
+                    {maxReferences === 1
+                      ? "One reference maximum. Remove it to add a different one."
+                      : `Up to ${maxReferences} references. Remove one to add another.`}
+                  </span>
+                )}
                 <span className="text-[13px] tabular-nums text-slate-400">
                   {references.length} / {maxReferences}{" "}
                   {maxReferences === 1 ? "reference" : "references"}
                 </span>
-              )}
-            </div>
+              </div>
+            )}
 
             {referenceNotice !== null && (
               <p
@@ -329,25 +317,39 @@ export function PromptBar({
               </p>
             )}
 
-            <textarea
-              value={prompt}
-              onChange={(event) => onPromptChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (
-                  event.key === "Enter" &&
-                  (event.metaKey || event.ctrlKey) &&
-                  !generateDisabled
-                ) {
-                  event.preventDefault();
-                  onGenerate();
-                }
-              }}
-              disabled={generating}
-              rows={2}
-              aria-label="Image prompt"
-              placeholder="Describe the image you want to make…"
-              className="min-h-[64px] w-full resize-none rounded-2xl border border-slate-200/80 bg-white/70 px-3.5 py-3 text-sm leading-6 text-slate-900 placeholder:text-slate-400 focus:border-amber-500/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
-            />
+            <div className="group relative">
+              <textarea
+                value={prompt}
+                onChange={(event) => onPromptChange(event.target.value)}
+                onKeyDown={(event) => {
+                  // Enter generates; Shift+Enter inserts a newline.
+                  // Ignore Enter while an IME composition is active.
+                  if (
+                    event.key === "Enter" &&
+                    !event.shiftKey &&
+                    !event.nativeEvent.isComposing &&
+                    !generateDisabled
+                  ) {
+                    event.preventDefault();
+                    onGenerate();
+                  }
+                }}
+                disabled={generating}
+                rows={2}
+                aria-label="Image prompt"
+                placeholder="Describe the image you want to make…"
+                className="min-h-[64px] w-full resize-none rounded-2xl border border-slate-200/80 bg-white/70 px-3.5 py-3 pr-14 text-sm leading-6 text-slate-900 placeholder:text-slate-400 focus:border-amber-500/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
+              />
+              {prompt.length > 0 && !generating && (
+                <button
+                  type="button"
+                  onClick={() => onPromptChange("")}
+                  className="absolute right-2.5 top-2.5 rounded-md px-1.5 py-0.5 text-xs text-slate-400 opacity-0 transition-opacity hover:text-slate-600 focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-amber-600 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+                >
+                  clear
+                </button>
+              )}
+            </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <select
@@ -497,9 +499,26 @@ export function PromptBar({
               <div className="ml-auto flex items-center gap-3">
                 <button
                   type="button"
+                  disabled={generating || atCap}
+                  onClick={() => void pickReferences()}
+                  aria-describedby={atCap ? "reference-cap-help" : undefined}
+                  title={
+                    atCap
+                      ? "Reference limit reached. Remove one to add another."
+                      : "Add reference images"
+                  }
+                  className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-dashed border-slate-300 bg-white/50 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-amber-600 hover:bg-white hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <span aria-hidden="true" className="text-sm leading-none">
+                    +
+                  </span>
+                  Ref
+                </button>
+                <button
+                  type="button"
                   disabled={generateDisabled}
                   onClick={onGenerate}
-                  title="Generate an image (Ctrl or Cmd + Enter)"
+                  title="Generate an image (Enter)"
                   className="inline-flex h-10 min-w-32 items-center justify-center rounded-full bg-slate-900 px-5 text-sm font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-raised disabled:cursor-not-allowed disabled:bg-slate-400"
                 >
                   {generateLabel}
