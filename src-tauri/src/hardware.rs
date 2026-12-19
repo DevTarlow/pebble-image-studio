@@ -16,6 +16,7 @@ const MIB: u64 = 1024 * 1024;
 const MINIMUM_VRAM_BYTES: u64 = 6 * GIB;
 const VRAM_8_THRESHOLD_BYTES: u64 = 8 * GIB;
 const VRAM_12_THRESHOLD_BYTES: u64 = 12 * GIB;
+const VRAM_16_THRESHOLD_BYTES: u64 = 16 * GIB;
 
 /// Caps keep desktop headroom outside the generation budget.
 const VRAM_6_CAP_BYTES: u64 = (9 * GIB) / 2;
@@ -112,7 +113,16 @@ impl HardwareTier {
         let (label, max_vram_bytes, turbo_quant, max_references) = match self {
             Self::Vram6 => ("6 GB", VRAM_6_CAP_BYTES, TurboQuant::Q4K, 2),
             Self::Vram8 => ("8 GB", VRAM_8_CAP_BYTES, TurboQuant::Q4K, 4),
-            Self::Vram12Plus => ("12 GB+", VRAM_12_CAP_BYTES, TurboQuant::Q6K, 6),
+            Self::Vram12Plus => (
+                "12 GB+",
+                VRAM_12_CAP_BYTES,
+                if vram_bytes >= VRAM_16_THRESHOLD_BYTES {
+                    TurboQuant::Q6K
+                } else {
+                    TurboQuant::Q4K
+                },
+                6,
+            ),
         };
 
         TierPolicy {
@@ -389,8 +399,13 @@ mod tests {
         let twelve = HardwareTier::Vram12Plus.policy(12 * GIB);
         assert_eq!(twelve.max_vram_bytes, 10 * GIB);
         assert_eq!(twelve.headroom_bytes, 2 * GIB);
-        assert_eq!(twelve.turbo_quant, TurboQuant::Q6K);
+        assert_eq!(twelve.turbo_quant, TurboQuant::Q4K);
         assert_eq!(twelve.max_references, 6);
+
+        let large = HardwareTier::Vram12Plus.policy(24 * GIB);
+        assert_eq!(large.max_vram_bytes, 10 * GIB);
+        assert_eq!(large.turbo_quant, TurboQuant::Q6K);
+        assert_eq!(large.max_references, 6);
     }
 
     #[test]
@@ -513,7 +528,7 @@ mod tests {
         assert_eq!(value["tier"]["id"], "vram12Plus");
         assert_eq!(value["tier"]["maxVramBytes"], serde_json::json!(10 * GIB));
         assert_eq!(value["tier"]["headroomBytes"], serde_json::json!(2 * GIB));
-        assert_eq!(value["tier"]["turboQuant"], "Q6_K");
+        assert_eq!(value["tier"]["turboQuant"], "Q4_K");
         assert_eq!(value["tier"]["maxReferences"], 6);
         assert!(value["blocking"].is_null());
     }

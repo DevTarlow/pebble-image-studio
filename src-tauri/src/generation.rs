@@ -17,7 +17,7 @@ use crate::error::CommandError;
 use crate::hardware;
 use crate::models::{engine_model_files, ModelsError};
 use crate::sampling;
-use crate::sidecar::{EngineLaunchConfig, SidecarError, SidecarManager};
+use crate::sidecar::{EngineLaunchConfig, SidecarError, SidecarManager, StartupFailure};
 use crate::workspace::{
     Generation, GenerationMode, NewGeneration, WorkspaceError, WorkspaceManager,
 };
@@ -131,6 +131,12 @@ pub enum GenerationError {
     EndpointUnreachable(#[source] reqwest::Error),
     #[error("The custom image endpoint stopped responding.")]
     EndpointStopped,
+    #[error("The image engine ran out of GPU memory.")]
+    OutOfMemory,
+    #[error("The image engine couldn't use the NVIDIA GPU.")]
+    CudaUnavailable,
+    #[error("The image engine couldn't load its model files.")]
+    ModelLoadFailed,
     #[error("The image engine reported an error: {message}")]
     JobFailed {
         code: Option<String>,
@@ -208,6 +214,28 @@ impl From<GenerationError> for CommandError {
                 "endpointStopped",
                 Some(
                     "The custom endpoint stopped responding. Check its server and try again."
+                        .to_string(),
+                ),
+            ),
+            GenerationError::OutOfMemory => (
+                "outOfMemory",
+                Some(
+                    "Close other GPU applications, lower the image size, or lower the VRAM cap \
+                     in Advanced settings, then try again."
+                        .to_string(),
+                ),
+            ),
+            GenerationError::CudaUnavailable => (
+                "engineCudaError",
+                Some(
+                    "Update or reinstall the NVIDIA driver, then restart Pebble Image Studio."
+                        .to_string(),
+                ),
+            ),
+            GenerationError::ModelLoadFailed => (
+                "engineModelLoadFailed",
+                Some(
+                    "Check that the model files are complete in the models folder, then retry."
                         .to_string(),
                 ),
             ),
@@ -322,6 +350,21 @@ fn with_endpoint_context(error: GenerationError, external: bool) -> GenerationEr
         GenerationError::EngineUnreachable(source) => GenerationError::EndpointUnreachable(source),
         GenerationError::EngineStopped => GenerationError::EndpointStopped,
         other => other,
+    }
+}
+
+fn refine_engine_failure(
+    error: GenerationError,
+    diagnostic: Option<StartupFailure>,
+) -> GenerationError {
+    if !matches!(error, GenerationError::JobFailed { .. }) {
+        return error;
+    }
+    match diagnostic {
+        Some(StartupFailure::OutOfMemory) => GenerationError::OutOfMemory,
+        Some(StartupFailure::CudaUnavailable) => GenerationError::CudaUnavailable,
+        Some(StartupFailure::ModelLoad) => GenerationError::ModelLoadFailed,
+        Some(StartupFailure::Unknown) | None => error,
     }
 }
 
@@ -473,9 +516,21 @@ where
         init_image.as_deref(),
         &loras,
     );
-    let bytes = run_image_job(&client, &request, &progress)
-        .await
-        .map_err(|error| with_endpoint_context(error, external))?;
+    let log_marker = if external { None } else { sidecar.log_marker() };
+    let bytes = match run_image_job(&client, &request, &progress).await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let error = if external {
+                error
+            } else {
+                let sidecar = sidecar.clone();
+                let diagnostic =
+                    spawn_blocking_generation(move || sidecar.failure_after(log_marker)).await?;
+                refine_engine_failure(error, diagnostic)
+            };
+            return Err(with_endpoint_context(error, external));
+        }
+    };
     let png = inspect_png(&bytes).ok_or(GenerationError::InvalidPng)?;
     let reference_paths = references
         .iter()
@@ -1386,6 +1441,31 @@ mod tests {
         assert!(matches!(
             with_endpoint_context(GenerationError::EngineStopped, true),
             GenerationError::EndpointStopped
+        ));
+    }
+
+    #[test]
+    fn job_errors_use_engine_log_diagnostics_when_available() {
+        let failure = || GenerationError::JobFailed {
+            code: None,
+            message: "line 48, column 21: prompt encoding failed".to_string(),
+        };
+
+        assert!(matches!(
+            refine_engine_failure(failure(), Some(StartupFailure::OutOfMemory)),
+            GenerationError::OutOfMemory
+        ));
+        assert!(matches!(
+            refine_engine_failure(failure(), Some(StartupFailure::CudaUnavailable)),
+            GenerationError::CudaUnavailable
+        ));
+        assert!(matches!(
+            refine_engine_failure(failure(), Some(StartupFailure::ModelLoad)),
+            GenerationError::ModelLoadFailed
+        ));
+        assert!(matches!(
+            refine_engine_failure(failure(), None),
+            GenerationError::JobFailed { .. }
         ));
     }
 

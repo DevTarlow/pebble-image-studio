@@ -14,7 +14,8 @@ It wraps a bundled `stable-diffusion.cpp` (`sd-server` CUDA) sidecar tuned for *
    - Enforce hardware tiers automatically from detected VRAM:
      - **6 GB:** `--max-vram 4.5`–`5.0`, default `Q4_K`, max 2 ref images.
      - **8 GB:** `--max-vram 6.0`–`6.5`, default `Q4_K`, max 4 ref images.
-     - **12 GB+:** `--max-vram 9.5`–`10.0`, default `Q6_K` (fallback `Q4_K`), max 6 ref images.
+     - **12–15 GB:** `--max-vram 9.5`–`10.0`, default `Q4_K`, max 6 ref images. A 12 GB card cannot hold the Q6 Turbo diffusion model plus the 8 B Qwen3-VL GGUF text encoder; Q6 OOMs during prompt encoding.
+     - **16 GB+:** `--max-vram 9.5`–`10.0`, default `Q6_K` (fallback `Q4_K`), max 6 ref images.
    - Never silently remove VRAM caps. Overrides belong only in the hidden **Advanced** settings tab.
 
 2. **Sidecar Lifecycle**

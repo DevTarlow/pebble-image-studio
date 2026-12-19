@@ -21,6 +21,7 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
 const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 const STARTUP_LOG_TAIL_BYTES: u64 = 16 * 1024;
+const DIAGNOSTIC_LOG_LIMIT_BYTES: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartupFailure {
@@ -345,6 +346,20 @@ impl SidecarManager {
         SidecarError::StartExited(classify_startup_log(&log))
     }
 
+    pub fn log_marker(&self) -> Option<u64> {
+        let path = self.inner.log_path.as_deref()?;
+        std::fs::metadata(path).ok().map(|metadata| metadata.len())
+    }
+
+    pub fn failure_after(&self, marker: Option<u64>) -> Option<StartupFailure> {
+        let path = self.inner.log_path.as_deref()?;
+        let log = read_log_from(path, marker).unwrap_or_default();
+        match classify_startup_log(&log) {
+            StartupFailure::Unknown => None,
+            failure => Some(failure),
+        }
+    }
+
     pub async fn unload_model(&self) -> Result<(), SidecarError> {
         let _lifecycle = self.inner.lifecycle.lock().await;
         self.kill_current();
@@ -574,12 +589,22 @@ fn add_flag(args: &mut Vec<OsString>, value: &str) {
 }
 
 fn read_log_tail(path: &Path) -> Option<String> {
+    let length = std::fs::metadata(path).ok()?.len();
+    read_log_range(path, length.saturating_sub(STARTUP_LOG_TAIL_BYTES))
+}
+
+fn read_log_from(path: &Path, marker: Option<u64>) -> Option<String> {
+    let length = std::fs::metadata(path).ok()?.len();
+    let requested = marker
+        .map(|marker| marker.min(length))
+        .unwrap_or_else(|| length.saturating_sub(STARTUP_LOG_TAIL_BYTES));
+    let earliest = length.saturating_sub(DIAGNOSTIC_LOG_LIMIT_BYTES);
+    read_log_range(path, requested.max(earliest))
+}
+
+fn read_log_range(path: &Path, offset: u64) -> Option<String> {
     let mut file = File::open(path).ok()?;
-    let length = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(
-        length.saturating_sub(STARTUP_LOG_TAIL_BYTES),
-    ))
-    .ok()?;
+    file.seek(SeekFrom::Start(offset)).ok()?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).ok()?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
@@ -870,5 +895,31 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
         let model: CommandError = SidecarError::StartExited(StartupFailure::ModelLoad).into();
         assert_eq!(model.code, "engineStartModelFailed");
+    }
+
+    #[test]
+    fn job_diagnostics_ignore_log_output_before_the_marker() {
+        use std::io::Write as _;
+
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let log_path = temporary.path().join("sd-server.log");
+        std::fs::write(&log_path, "old run: cudaMalloc failed: out of memory\n")
+            .expect("write old log");
+        let manager = SidecarManager::new(None, Some(log_path.clone()), None, IDLE_TIMEOUT);
+
+        let marker = manager.log_marker();
+        assert_eq!(manager.failure_after(marker), None);
+
+        let mut log = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&log_path)
+            .expect("open log");
+        writeln!(log, "new run: cudaMalloc failed: out of memory").expect("append log");
+        drop(log);
+
+        assert_eq!(
+            manager.failure_after(marker),
+            Some(StartupFailure::OutOfMemory)
+        );
     }
 }

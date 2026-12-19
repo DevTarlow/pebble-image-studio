@@ -14,6 +14,9 @@ accounts, cloud uploads, or telemetry.
 
 - Hardware-aware tiers for 6 GB, 8 GB, and 12 GB+ NVIDIA GPUs, with VRAM caps
   that preserve desktop headroom.
+- 12–15 GB cards run Qwen-Image 2.1 Turbo at Q4_K because the Q6 diffusion model
+  plus the Qwen3-VL-8B text encoder does not fit in 12 GB of VRAM; 16 GB+ cards
+  use Q6_K.
 - First-run onboarding with folder selection and resumable, SHA-256-verified
   model downloads from pinned Hugging Face sources.
 - Qwen-Image 2.1 Turbo by default (8 steps, CFG 1.0, Euler, official sigmas),
