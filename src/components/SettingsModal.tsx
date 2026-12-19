@@ -228,7 +228,7 @@ function BinsSettings({
 function PathRow({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt className="text-xs font-semibold text-slate-400">
+      <dt className="text-xs font-medium text-slate-500">
         {label}
       </dt>
       <dd className="mt-1 break-all rounded-xl border border-slate-200/70 bg-white/55 px-2.5 py-2 text-xs leading-4 text-slate-600">
@@ -392,7 +392,7 @@ function AdvancedSettingsForm({
         </label>
         {overrideVram && (
           <div className="mt-3">
-            <label className="text-xs font-semibold text-slate-400">
+            <label className="text-xs font-medium text-slate-500">
               Cap in GiB
               <input
                 type="number"
@@ -446,7 +446,7 @@ function AdvancedSettingsForm({
         </label>
         {useEndpoint && (
           <div className="mt-3">
-            <label className="block text-xs font-semibold text-slate-400">
+            <label className="block text-xs font-medium text-slate-500">
               Endpoint URL
               <div className="mt-1.5 flex flex-wrap gap-2">
                 <input
@@ -661,7 +661,7 @@ export function SettingsModal({
               <PathRow label="Workspace" value={workspacePath} />
               <PathRow label="Models" value={modelsPath} />
               <div>
-                <dt className="text-xs font-semibold text-slate-400">
+                <dt className="text-xs font-medium text-slate-500">
                   Hardware profile
                 </dt>
                 <dd className="mt-1 text-xs text-slate-600">

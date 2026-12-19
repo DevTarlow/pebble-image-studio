@@ -307,7 +307,7 @@ export function Lightbox({
               {busy === "folder" ? "Opening folder…" : "Open in Folder"}
             </button>
 
-            <label className="mt-4 block text-xs font-semibold text-slate-400">
+            <label className="mt-4 block text-xs font-medium text-slate-500">
               Move to bucket
               <div className="mt-1.5 flex gap-2">
                 <select
