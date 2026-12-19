@@ -277,7 +277,7 @@ export function BrushEditModal({
         <div className="flex flex-col gap-3 p-4 sm:p-5">
           <div className="flex flex-wrap items-center gap-2">
             <div
-              className="flex h-9 items-center rounded-full border border-stone-300/80 bg-stone-100/70 p-0.5"
+              className="flex h-9 items-center rounded-full border border-slate-300/80 bg-slate-100/70 p-0.5"
               role="group"
               aria-label="Brush tool"
             >
@@ -288,8 +288,8 @@ export function BrushEditModal({
                 onClick={() => setTool("brush")}
                 className={`h-8 rounded-full px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 ${
                   tool === "brush"
-                    ? "bg-white text-stone-900 shadow-sm"
-                    : "text-stone-500 hover:text-stone-800"
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-500 hover:text-slate-800"
                 }`}
               >
                 Brush
@@ -301,15 +301,15 @@ export function BrushEditModal({
                 onClick={() => setTool("eraser")}
                 className={`h-8 rounded-full px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 ${
                   tool === "eraser"
-                    ? "bg-white text-stone-900 shadow-sm"
-                    : "text-stone-500 hover:text-stone-800"
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-500 hover:text-slate-800"
                 }`}
               >
                 Eraser
               </button>
             </div>
 
-            <label className="flex h-9 items-center gap-2 rounded-full border border-stone-300/80 bg-white/60 px-3 text-xs text-stone-500">
+            <label className="flex h-9 items-center gap-2 rounded-full border border-slate-300/80 bg-white/60 px-3 text-xs text-slate-500">
               Size
               <input
                 type="range"
@@ -330,15 +330,15 @@ export function BrushEditModal({
               type="button"
               disabled={generating || !hasMask}
               onClick={clearMask}
-              className="h-9 rounded-full border border-stone-300/80 bg-white/60 px-3.5 text-xs font-medium text-stone-600 transition-colors hover:border-stone-400 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-40"
+              className="h-9 rounded-full border border-slate-300/80 bg-white/60 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-40"
             >
               Clear
             </button>
           </div>
 
-          <div className="flex flex-1 items-center justify-center rounded-3xl border border-stone-200/80 bg-[#eee7da] p-3">
+          <div className="flex flex-1 items-center justify-center rounded-3xl border border-slate-200/80 bg-brush-deck p-3">
             {imageFailed ? (
-              <div className="flex min-h-64 items-center justify-center px-6 text-center text-sm text-stone-500">
+              <div className="flex min-h-64 items-center justify-center px-6 text-center text-sm text-slate-500">
                 The source PNG is missing from the workspace folder.
               </div>
             ) : (
@@ -376,11 +376,8 @@ export function BrushEditModal({
           )}
         </div>
 
-        <aside className="flex min-w-0 flex-col gap-4 border-t border-stone-200/70 p-5 md:border-l md:border-t-0">
+        <aside className="flex min-w-0 flex-col gap-4 border-t border-slate-200/70 p-5 md:border-l md:border-t-0">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-800">
-              Edit instruction
-            </p>
             <textarea
               value={instruction}
               onChange={(event) => setInstruction(event.target.value)}
@@ -388,11 +385,11 @@ export function BrushEditModal({
               rows={5}
               aria-label="Edit instruction"
               placeholder="e.g. Replace the painted area with tiny wildflowers."
-              className="mt-2 w-full resize-none rounded-2xl border border-stone-300/80 bg-white px-3.5 py-3 text-sm leading-6 text-stone-900 placeholder:text-stone-400 focus:border-amber-500/70 focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
+              className="mt-2 w-full resize-none rounded-2xl border border-slate-300/80 bg-white px-3.5 py-3 text-sm leading-6 text-slate-900 placeholder:text-slate-400 focus:border-amber-500/70 focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
             />
           </div>
 
-          <div className="rounded-2xl border border-stone-200/80 bg-white/55 px-3.5 py-3 text-xs leading-5 text-stone-500">
+          <div className="rounded-2xl border border-slate-200/80 bg-white/55 px-3.5 py-3 text-xs leading-5 text-slate-500">
             <p>Only the painted area is offered for change.</p>
             <p className="mt-1">
               {hasMask
@@ -408,12 +405,12 @@ export function BrushEditModal({
               type="button"
               disabled={!canGenerate}
               onClick={() => void submit()}
-              className="inline-flex h-11 w-full items-center justify-center rounded-full bg-stone-900 px-5 text-sm font-medium text-stone-50 transition-colors hover:bg-stone-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-[#fbf8f2] disabled:cursor-not-allowed disabled:bg-stone-400"
+              className="inline-flex h-11 w-full items-center justify-center rounded-full bg-slate-900 px-5 text-sm font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:bg-slate-400"
             >
               {generating ? "Generating…" : "Generate edit"}
             </button>
             {!generating && !canGenerate && (
-              <p className="mt-2 text-center text-xs leading-4 text-stone-400">
+              <p className="mt-2 text-center text-xs leading-4 text-slate-400">
                 {!hasMask
                   ? "Paint an area first."
                   : instruction.trim().length === 0

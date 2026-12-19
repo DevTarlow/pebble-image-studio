@@ -15,6 +15,8 @@ const SCHEMA_VERSION: i64 = 1;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BIN_NAME_CHARS: usize = 80;
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+const THUMBNAIL_DIR: &str = ".thumbs";
+const THUMBNAIL_MAX_DIMENSION: u32 = 512;
 const MIN_VRAM_CAP_GIB: f64 = 2.0;
 const MAX_VRAM_CAP_GIB: f64 = 24.0;
 
@@ -770,6 +772,7 @@ impl WorkspaceManager {
                     Err(error) if error.kind() == ErrorKind::NotFound => {}
                     Err(_) => return Err(WorkspaceError::FileRemoval),
                 }
+                let _ = fs::remove_file(root.join(THUMBNAIL_DIR).join(&filename));
             }
 
             transaction.commit()?;
@@ -777,6 +780,53 @@ impl WorkspaceManager {
                 id: input.id,
                 file_deleted,
             })
+        })
+    }
+
+    /// Returns the workspace-relative path of the cached grid thumbnail for
+    /// a generation PNG, creating it on first use. Thumbnails live in a
+    /// `.thumbs` subfolder so the workspace root stays clean.
+    pub fn ensure_generation_thumbnail(
+        &self,
+        filename: &str,
+    ) -> Result<String, WorkspaceError> {
+        validate_png_filename(filename)?;
+        self.with_database(|root, _conn| {
+            validate_generation_file(root, filename)?;
+            let source_path = root.join(filename);
+            let thumbnail_dir = root.join(THUMBNAIL_DIR);
+            let thumbnail_path = thumbnail_dir.join(filename);
+            let relative = format!("{THUMBNAIL_DIR}/{filename}");
+
+            if let (Ok(thumbnail_meta), Ok(source_meta)) =
+                (fs::metadata(&thumbnail_path), fs::metadata(&source_path))
+            {
+                let thumbnail_fresh = match (thumbnail_meta.modified(), source_meta.modified()) {
+                    (Ok(thumbnail_time), Ok(source_time)) => thumbnail_time >= source_time,
+                    _ => true,
+                };
+                if thumbnail_fresh {
+                    return Ok(relative);
+                }
+            }
+
+            let source_image = image::open(&source_path).map_err(|_| {
+                WorkspaceError::InvalidInput(format!(
+                    "\"{filename}\" could not be decoded for a thumbnail."
+                ))
+            })?;
+            let thumbnail = source_image.resize(
+                THUMBNAIL_MAX_DIMENSION,
+                THUMBNAIL_MAX_DIMENSION,
+                image::imageops::FilterType::Lanczos3,
+            );
+            fs::create_dir_all(&thumbnail_dir)?;
+            thumbnail.save(&thumbnail_path).map_err(|_| {
+                WorkspaceError::InvalidInput(format!(
+                    "\"{filename}\" thumbnail could not be written."
+                ))
+            })?;
+            Ok(relative)
         })
     }
 

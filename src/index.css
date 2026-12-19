@@ -1,5 +1,23 @@
 @import "tailwindcss";
 
+@theme {
+  /* Semantic surface tokens. Cool gallery-neutral surfaces let generated
+     images carry the color; amber stays as the single warm brand accent
+     and the pebble mark keeps its warm brand colors in every theme.
+     Dark mode is deliberately deferred until it can be visually qualified
+     (AGENTS.md verification standards); these tokens are structured so
+     dark values can be added per token later. */
+  --color-canvas: #f3f5f7;
+  --color-surface: #fbfcfd;
+  --color-raised: #ffffff;
+  --color-shell-glow: #e2e8f0;
+  --color-brush-deck: #e9edf1;
+  --color-prompt-from: #e8edf2;
+  --color-prompt-via: #f1f4f7;
+  --color-brand-ink: #3e352c;
+  --color-brand-pebble: #f3e9db;
+}
+
 @layer base {
   :root {
     color-scheme: light;
@@ -14,7 +32,7 @@
   body {
     min-width: 320px;
     margin: 0;
-    background-color: #f6f1e7;
+    background-color: var(--color-canvas);
   }
 
   button {
@@ -23,35 +41,6 @@
 
   button:disabled {
     cursor: default;
-  }
-}
-
-@layer utilities {
-  .checkerboard {
-    background-color: #f5f0e6;
-    background-image:
-      linear-gradient(
-        45deg,
-        rgba(163, 148, 128, 0.16) 25%,
-        transparent 25%
-      ),
-      linear-gradient(
-        -45deg,
-        rgba(163, 148, 128, 0.16) 25%,
-        transparent 25%
-      ),
-      linear-gradient(
-        45deg,
-        transparent 75%,
-        rgba(163, 148, 128, 0.16) 75%
-      ),
-      linear-gradient(
-        -45deg,
-        transparent 75%,
-        rgba(163, 148, 128, 0.16) 75%
-      );
-    background-size: 16px 16px;
-    background-position: 0 0, 0 8px, 8px -8px, -8px 0;
   }
 }
 
@@ -72,7 +61,7 @@
   }
 
   dialog.modal-panel::backdrop {
-    background-color: rgb(12 10 9 / 0.55);
+    background-color: rgb(2 6 23 / 0.55);
     backdrop-filter: blur(2px);
   }
 
@@ -83,6 +72,35 @@
   dialog::backdrop {
     overflow: hidden;
     overscroll-behavior: contain;
+  }
+}
+
+@layer utilities {
+  .checkerboard {
+    background-color: #eef1f4;
+    background-image:
+      linear-gradient(
+        45deg,
+        rgba(100, 116, 139, 0.16) 25%,
+        transparent 25%
+      ),
+      linear-gradient(
+        -45deg,
+        rgba(100, 116, 139, 0.16) 25%,
+        transparent 25%
+      ),
+      linear-gradient(
+        45deg,
+        transparent 75%,
+        rgba(100, 116, 139, 0.16) 75%
+      ),
+      linear-gradient(
+        -45deg,
+        transparent 75%,
+        rgba(100, 116, 139, 0.16) 75%
+      );
+    background-size: 16px 16px;
+    background-position: 0 0, 0 8px, 8px -8px, -8px 0;
   }
 }
 

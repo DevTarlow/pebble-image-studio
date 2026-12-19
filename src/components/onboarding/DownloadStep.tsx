@@ -19,7 +19,6 @@ import {
   type PlannedModel,
 } from "../../lib/models";
 import {
-  EYEBROW,
   PRIMARY_BUTTON,
   SECONDARY_BUTTON,
   STEP_DESCRIPTION,
@@ -177,7 +176,6 @@ export function DownloadStep({
 
   return (
     <div>
-      <p className={EYEBROW}>Models</p>
       <h1 className={STEP_TITLE}>Download the models</h1>
       <p className={STEP_DESCRIPTION}>
         One click downloads the Qwen-Image 2.1 Turbo pack and its shared
@@ -185,7 +183,7 @@ export function DownloadStep({
         counts as ready.
       </p>
 
-      <p className="mt-4 break-all font-mono text-xs leading-5 text-stone-500">
+      <p className="mt-4 break-all font-mono text-xs leading-5 text-slate-500">
         Saving to {setup.modelsPath}
       </p>
 
@@ -194,7 +192,7 @@ export function DownloadStep({
       )}
 
       {plan === null && loadFailure === null && (
-        <p role="status" className="mt-6 text-sm text-stone-500">
+        <p role="status" className="mt-6 text-sm text-slate-500">
           Checking which models are already on disk...
         </p>
       )}
@@ -202,11 +200,11 @@ export function DownloadStep({
       {plan !== null && (
         <>
           {plan.legacyFiles.length > 0 && (
-            <div className="mt-4 rounded-2xl border border-stone-200 bg-white/70 p-3.5 text-xs leading-5 text-stone-600">
-              <p className="font-medium text-stone-800">
+            <div className="mt-4 rounded-2xl border border-slate-200 bg-white/70 p-3.5 text-xs leading-5 text-slate-600">
+              <p className="font-medium text-slate-800">
                 Older model files are no longer used by this version:
               </p>
-              <ul className="mt-1.5 space-y-1 font-mono text-xs text-stone-500">
+              <ul className="mt-1.5 space-y-1 font-mono text-xs text-slate-500">
                 {plan.legacyFiles.map((name) => (
                   <li key={name} className="break-all">
                     {name}
@@ -219,12 +217,12 @@ export function DownloadStep({
               </p>
             </div>
           )}
-          <div className="mt-6 rounded-2xl border border-stone-200 bg-stone-50/80 p-4">
+          <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <p className="text-sm font-medium text-stone-900">
+              <p className="text-sm font-medium text-slate-900">
                 Required downloads
               </p>
-              <p className="text-xs text-stone-500">
+              <p className="text-xs text-slate-500">
                 {formatBytes(onDiskBytes)} of {formatBytes(totalBytes)} on disk
               </p>
             </div>
@@ -233,7 +231,7 @@ export function DownloadStep({
               tone={allReady ? "ready" : "active"}
               labelText="Overall model download progress"
             />
-            <p className="mt-2 text-xs leading-5 text-stone-500">
+            <p className="mt-2 text-xs leading-5 text-slate-500">
               {allReady
                 ? "All required files are verified. Pebble will now load the pack and generate one small test image before setup finishes."
                 : `This profile needs about ${formatBytes(totalBytes)} of disk space. Partial downloads are kept if Pebble closes.`}
@@ -245,7 +243,7 @@ export function DownloadStep({
           )}
           {finishFailure !== null && <InlineError failure={finishFailure} />}
           {finishing && (
-            <p role="status" className="mt-3 text-xs leading-5 text-stone-600">
+            <p role="status" className="mt-3 text-xs leading-5 text-slate-600">
               Loading the model, encoding a prompt, and generating one small
               test image. The first load can take a couple of minutes.
             </p>
@@ -263,7 +261,7 @@ export function DownloadStep({
         </>
       )}
 
-      <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-stone-200/70 pt-5">
+      <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 pt-5">
         <button
           type="button"
           className={SECONDARY_BUTTON}
@@ -374,15 +372,15 @@ function ModelFileRow({
   }
 
   return (
-    <li className="rounded-2xl border border-stone-200 bg-white/70 p-4">
+    <li className="rounded-2xl border border-slate-200 bg-white/70 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <p className="text-sm font-medium text-stone-900">{file.label}</p>
-          <p className="mt-1 break-all font-mono text-xs text-stone-500">
+          <p className="text-sm font-medium text-slate-900">{file.label}</p>
+          <p className="mt-1 break-all font-mono text-xs text-slate-500">
             {file.fileName}
           </p>
         </div>
-        <span className="shrink-0 text-xs text-stone-500">
+        <span className="shrink-0 text-xs text-slate-500">
           {formatBytes(total)}
         </span>
       </div>
@@ -396,8 +394,8 @@ function ModelFileRow({
           tone === "ready"
             ? "text-emerald-700"
             : tone === "active"
-              ? "text-stone-600"
-              : "text-stone-500"
+              ? "text-slate-600"
+              : "text-slate-500"
         }`}
       >
         {statusLine}
@@ -420,7 +418,7 @@ function ProgressBar({
       ? "bg-emerald-600"
       : tone === "active"
         ? "bg-amber-600"
-        : "bg-stone-400";
+        : "bg-slate-400";
 
   return (
     <div
@@ -429,7 +427,7 @@ function ProgressBar({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(percent)}
-      className="mt-3 h-1.5 overflow-hidden rounded-full bg-stone-200"
+      className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-200"
     >
       <div
         className={`h-full rounded-full transition-[width] duration-300 ${color}`}

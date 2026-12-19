@@ -36,6 +36,7 @@ hex = "0.4.3"
 futures-util = "0.3.34"
 base64 = "0.23.1"
 png = "0.18.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
 dunce = "1.0.5"
 
 [dev-dependencies]

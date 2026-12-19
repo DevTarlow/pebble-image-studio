@@ -4,7 +4,6 @@ import type { HardwareProbeState } from "../../hooks/useHardwareProbe";
 import { formatBytes } from "../../lib/format";
 import type { HardwareReport } from "../../lib/hardware";
 import {
-  EYEBROW,
   PRIMARY_BUTTON,
   SECONDARY_BUTTON,
   STEP_DESCRIPTION,
@@ -24,11 +23,10 @@ export function HardwareStep({
   if (state.status === "checking") {
     return (
       <div role="status" aria-live="polite">
-        <StepEyebrow />
         <div className="mt-6 flex items-start gap-4">
           <span
             aria-hidden="true"
-            className="mt-1 size-8 shrink-0 animate-spin rounded-full border-2 border-stone-200 border-t-amber-700 motion-reduce:animate-none"
+            className="mt-1 size-8 shrink-0 animate-spin rounded-full border-2 border-slate-200 border-t-amber-700 motion-reduce:animate-none"
           />
           <div>
             <h1 className={STEP_TITLE}>Checking this PC&rsquo;s hardware</h1>
@@ -45,7 +43,6 @@ export function HardwareStep({
   if (state.status === "failed") {
     return (
       <div role="alert">
-        <StepEyebrow />
         <h1 className={STEP_TITLE}>We couldn&rsquo;t check your hardware.</h1>
         <InlineError failure={state.failure} />
         <StepFooter>
@@ -64,7 +61,6 @@ export function HardwareStep({
   if (state.report.gpu === null || state.report.profile === null) {
     return (
       <div role="alert">
-        <StepEyebrow />
         <h1 className={STEP_TITLE}>We couldn&rsquo;t read the hardware result.</h1>
         <InlineError
           failure={{
@@ -108,7 +104,6 @@ function SupportedHardware({
 
   return (
     <div>
-      <StepEyebrow />
       <h1 className={STEP_TITLE}>Your hardware is ready.</h1>
       <p className={STEP_DESCRIPTION}>
         We found an NVIDIA GPU with at least 12 GB of VRAM and enough system
@@ -116,7 +111,7 @@ function SupportedHardware({
         desktop keeps room to breathe.
       </p>
 
-      <dl className="mt-7 grid gap-px overflow-hidden rounded-2xl border border-stone-200 bg-stone-200 sm:grid-cols-2">
+      <dl className="mt-7 grid gap-px overflow-hidden rounded-2xl border border-slate-200 bg-slate-200 sm:grid-cols-2">
         <Stat className="sm:col-span-2" label="Graphics card" value={gpu.name} />
         <Stat label="VRAM" value={formatBytes(gpu.vramBytes)} />
         <Stat
@@ -154,11 +149,11 @@ function SupportedHardware({
           </svg>
         </span>
         <div>
-          <p className="text-sm font-medium text-stone-900">
+          <p className="text-sm font-medium text-slate-900">
             {formatBytes(profile.headroomBytes)} stays outside the generation
             budget
           </p>
-          <p className="mt-1 text-xs leading-5 text-stone-600">
+          <p className="mt-1 text-xs leading-5 text-slate-600">
             Generation is capped at {formatBytes(profile.maxVramBytes)}, so your
             desktop keeps room to stay responsive while images render.
           </p>
@@ -190,15 +185,14 @@ function UnsupportedHardware({
 
   return (
     <div>
-      <StepEyebrow />
       <h1 className={STEP_TITLE}>Hardware Not Supported Yet</h1>
       <p className={STEP_DESCRIPTION}>{message}</p>
 
-      <div className="mt-6 rounded-2xl border border-stone-200 bg-stone-50/80 p-5">
-        <p className="text-sm font-medium text-stone-900">
+      <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50/80 p-5">
+        <p className="text-sm font-medium text-slate-900">
           What the studio needs in v1
         </p>
-        <ul className="mt-3 space-y-2.5 text-sm text-stone-600">
+        <ul className="mt-3 space-y-2.5 text-sm text-slate-600">
           <Requirement>An NVIDIA GPU with a working driver</Requirement>
           <Requirement>At least 12 GB of VRAM</Requirement>
           <Requirement>At least 32 GB of system RAM</Requirement>
@@ -207,7 +201,7 @@ function UnsupportedHardware({
       </div>
 
       <StepFooter>
-        <p className="mr-auto text-xs text-stone-500">
+        <p className="mr-auto text-xs text-slate-500">
           Install or update the NVIDIA driver, then check again.
         </p>
         <button type="button" className={PRIMARY_BUTTON} onClick={onRetry}>
@@ -218,13 +212,9 @@ function UnsupportedHardware({
   );
 }
 
-function StepEyebrow() {
-  return <p className={EYEBROW}>Hardware check</p>;
-}
-
 function StepFooter({ children }: { children: ReactNode }) {
   return (
-    <div className="mt-7 flex flex-wrap items-center justify-end gap-3 border-t border-stone-200/70 pt-5">
+    <div className="mt-7 flex flex-wrap items-center justify-end gap-3 border-t border-slate-200/70 pt-5">
       {children}
     </div>
   );
@@ -242,12 +232,12 @@ function Stat({
   mono?: boolean;
 }) {
   return (
-    <div className={`bg-[#fffdf9] p-4 ${className}`}>
-      <dt className="text-xs font-medium uppercase tracking-[0.12em] text-stone-500">
+    <div className={`bg-raised p-4 ${className}`}>
+      <dt className="text-xs font-medium text-slate-500">
         {label}
       </dt>
       <dd
-        className={`mt-1 break-words text-sm font-medium text-stone-900 ${
+        className={`mt-1 break-words text-sm font-medium text-slate-900 ${
           mono ? "font-mono text-[13px]" : ""
         }`}
       >

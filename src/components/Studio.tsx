@@ -1,32 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-
-import { useEngineStatus } from "../hooks/useEngineStatus";
-import { useAdvancedSettings } from "../hooks/useAdvancedSettings";
 import { useHardwareProbe } from "../hooks/useHardwareProbe";
-import { useImageGeneration } from "../hooks/useImageGeneration";
-import {
-  describeCommandFailure,
-  type CommandFailure,
-} from "../lib/errors";
-import type { GenerateImageInput } from "../lib/generation";
+import { useStudioWorkspace } from "../hooks/useStudioWorkspace";
 import type { HardwareProfile, HardwareReport } from "../lib/hardware";
-import type { AdvancedSettings } from "../lib/advanced";
-import {
-  aspectRatioById,
-  aspectRatioForSize,
-  isSupportedImagePath,
-  joinPath,
-  type AspectRatioId,
-  type LoraAttachment,
-} from "../lib/studio";
-import {
-  allowMediaFiles,
-  listBins,
-  listGenerations,
-  type Bin,
-  type Generation,
-  type WorkspaceInfo,
-} from "../lib/workspace";
+import type { WorkspaceInfo } from "../lib/workspace";
 import { BrushEditModal } from "./BrushEditModal";
 import { Gallery } from "./Gallery";
 import { InlineError } from "./InlineError";
@@ -37,7 +12,7 @@ import { PromptBar } from "./PromptBar";
 import { SettingsModal } from "./SettingsModal";
 import { StudioHeader } from "./StudioHeader";
 import { StudioShell } from "./StudioShell";
-import { CARD, EYEBROW, STEP_DESCRIPTION, STEP_TITLE } from "../lib/ui";
+import { CARD, STEP_DESCRIPTION, STEP_TITLE } from "../lib/ui";
 
 export function Studio({
   workspace,
@@ -53,11 +28,10 @@ export function Studio({
       <StudioShell>
         <div className="flex flex-1 items-center py-8">
           <section className={CARD}>
-            <p className={EYEBROW}>Opening studio</p>
             <div className="mt-5 flex items-start gap-4" role="status">
               <span
                 aria-hidden="true"
-                className="mt-1 size-7 shrink-0 animate-spin rounded-full border-2 border-stone-200 border-t-amber-700 motion-reduce:animate-none"
+                className="mt-1 size-7 shrink-0 animate-spin rounded-full border-2 border-slate-200 border-t-amber-700 motion-reduce:animate-none"
               />
               <div>
                 <h1 className={STEP_TITLE}>Checking your GPU.</h1>
@@ -77,7 +51,6 @@ export function Studio({
       <StudioShell>
         <div className="flex flex-1 items-center py-8">
           <section className={CARD}>
-            <p className={EYEBROW}>Opening studio</p>
             <h1 className={STEP_TITLE}>We couldn&rsquo;t check your GPU.</h1>
             <InlineError
               failure={hardware.state.failure}
@@ -95,7 +68,6 @@ export function Studio({
       <StudioShell>
         <div className="flex flex-1 items-center py-8">
           <section className={CARD}>
-            <p className={EYEBROW}>Hardware check</p>
             <h1 className={STEP_TITLE}>This PC isn&rsquo;t ready yet.</h1>
             <p className={STEP_DESCRIPTION}>
               {report.blocking?.message ??
@@ -104,7 +76,7 @@ export function Studio({
             <button
               type="button"
               onClick={hardware.retry}
-              className="mt-5 inline-flex items-center justify-center rounded-full border border-stone-300 bg-white/70 px-4 py-2 text-sm font-medium text-stone-700 transition-colors hover:border-stone-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+              className="mt-5 inline-flex items-center justify-center rounded-full border border-slate-300 bg-white/70 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
             >
               Check again
             </button>
@@ -135,296 +107,60 @@ function StudioWorkspace({
   report: HardwareReport;
   profile: HardwareProfile;
 }) {
-  const [bins, setBins] = useState<Bin[]>([]);
-  const [activeBinId, setActiveBinId] = useState<number | null>(null);
-  const [binsFailure, setBinsFailure] = useState<CommandFailure | null>(null);
-  const [generations, setGenerations] = useState<Generation[]>([]);
-  const [galleryStatus, setGalleryStatus] = useState<
-    "loading" | "ready" | "failed"
-  >("loading");
-  const [galleryFailure, setGalleryFailure] = useState<CommandFailure | null>(
-    null,
-  );
-  const [galleryVersion, setGalleryVersion] = useState(0);
-  const previousBin = useRef<number | null>(null);
-  const galleryScroll = useRef<HTMLElement>(null);
-
-  const [prompt, setPrompt] = useState("");
-  const [aspectRatio, setAspectRatio] = useState<AspectRatioId>("1:1");
-  const [isRgba, setIsRgba] = useState(false);
-  const [references, setReferences] = useState<string[]>([]);
-  const [referenceNotice, setReferenceNotice] = useState<string | null>(null);
-  const [loras, setLoras] = useState<LoraAttachment[]>([]);
-
-  const [selectedGeneration, setSelectedGeneration] =
-    useState<Generation | null>(null);
-  const [brushSource, setBrushSource] = useState<Generation | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [newBinOpen, setNewBinOpen] = useState(false);
-  const [confirmUnload, setConfirmUnload] = useState(false);
-
-  const generation = useImageGeneration();
-  const engine = useEngineStatus();
-  const advanced = useAdvancedSettings();
-  const generating = generation.state.status === "generating";
-  const endpointActive = advanced.settings.endpointUrl !== null;
-  const referenceLimit = profile.maxReferences;
-  const referenceLimitReached = references.length >= referenceLimit;
-  const brushDisabled = generating;
-
-  useEffect(() => {
-    if (!generating) {
-      return;
-    }
-    void engine.refresh();
-    const timeout = window.setTimeout(() => {
-      void engine.refresh();
-    }, 1200);
-    return () => window.clearTimeout(timeout);
-  }, [generating, engine.refresh]);
-
-  async function refreshBins() {
-    try {
-      const next = await listBins();
-      setBins(next);
-      setBinsFailure(null);
-      setActiveBinId((current) =>
-        current !== null && !next.some((bin) => bin.id === current)
-          ? null
-          : current,
-      );
-    } catch (error: unknown) {
-      setBinsFailure(describeCommandFailure(error));
-    }
-  }
-
-  useEffect(() => {
-    let alive = true;
-    listBins()
-      .then((next) => {
-        if (alive) {
-          setBins(next);
-          setBinsFailure(null);
-        }
-      })
-      .catch((error: unknown) => {
-        if (alive) {
-          setBinsFailure(describeCommandFailure(error));
-        }
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let alive = true;
-    if (previousBin.current !== activeBinId) {
-      previousBin.current = activeBinId;
-      setGenerations([]);
-    }
-    setGalleryStatus("loading");
-    setGalleryFailure(null);
-    listGenerations(activeBinId === null ? {} : { binId: activeBinId })
-      .then((next) => {
-        if (alive) {
-          setGenerations(next);
-          setGalleryStatus("ready");
-        }
-      })
-      .catch((error: unknown) => {
-        if (alive) {
-          setGalleryStatus("failed");
-          setGalleryFailure(describeCommandFailure(error));
-        }
-      });
-    return () => {
-      alive = false;
-    };
-  }, [activeBinId, galleryVersion]);
-
-  function refreshGallery() {
-    setGalleryVersion((current) => current + 1);
-  }
-
-  function selectBin(binId: number | null) {
-    if (!generating) {
-      setActiveBinId(binId);
-    }
-  }
-
-  function binCreated(bin: Bin) {
-    setBins((current) => [
-      ...current.filter((existing) => existing.id !== bin.id),
-      bin,
-    ]);
-    setActiveBinId(bin.id);
-    setNewBinOpen(false);
-  }
-
-  async function addReferences(paths: string[]) {
-    if (generating) {
-      return;
-    }
-    setReferenceNotice(null);
-    const current = new Set(references);
-    const unique = paths.filter(
-      (path) => isSupportedImagePath(path) && !current.has(path),
-    );
-    if (unique.length === 0) {
-      return;
-    }
-
-    const remaining = Math.max(0, referenceLimit - references.length);
-    if (remaining === 0) {
-      setReferenceNotice(
-        `This setup supports up to ${referenceLimit} reference images. Remove one to add another.`,
-      );
-      return;
-    }
-
-    const accepted = unique.slice(0, remaining);
-    try {
-      await allowMediaFiles(accepted);
-    } catch (error: unknown) {
-      const failure = describeCommandFailure(error);
-      setReferenceNotice(
-        [failure.message, failure.hint].filter(Boolean).join(" "),
-      );
-      return;
-    }
-
-    setReferences((existing) => {
-      const next = [...existing];
-      for (const path of accepted) {
-        if (
-          !next.includes(path) &&
-          next.length < referenceLimit
-        ) {
-          next.push(path);
-        }
-      }
-      return next;
-    });
-    if (accepted.length < unique.length) {
-      setReferenceNotice(
-        `Only ${accepted.length} of ${unique.length} images fit. This setup supports up to ${referenceLimit} reference images.`,
-      );
-    }
-  }
-
-  function removeReference(path: string) {
-    setReferences((current) => current.filter((entry) => entry !== path));
-    setReferenceNotice(null);
-  }
-
-  function useGenerationAsReference(target: Generation) {
-    if (referenceLimitReached) {
-      return;
-    }
-    setSelectedGeneration(null);
-    void addReferences([joinPath(workspace.path, target.filename)]);
-  }
-
-  function reusePrompt(target: Generation) {
-    if (generating) {
-      return;
-    }
-    const ratio = aspectRatioForSize(target.width, target.height);
-    if (ratio !== null) {
-      setAspectRatio(ratio);
-    }
-    setPrompt(target.prompt);
-    setIsRgba(target.isRgba);
-    setSelectedGeneration(null);
-    generation.clearFailure();
-  }
-
-  function openBrush(target: Generation) {
-    if (brushDisabled) {
-      return;
-    }
-    generation.clearFailure();
-    setSelectedGeneration(null);
-    setBrushSource(target);
-  }
-
-  function showResult(result: Generation) {
-    if (activeBinId === null || result.binId === activeBinId) {
-      setGenerations((current) => [
-        result,
-        ...current.filter((entry) => entry.id !== result.id),
-      ]);
-      setGalleryStatus("ready");
-      setGalleryFailure(null);
-      window.requestAnimationFrame(() => {
-        const reduceMotion = window.matchMedia(
-          "(prefers-reduced-motion: reduce)",
-        ).matches;
-        galleryScroll.current?.scrollTo({
-          top: 0,
-          behavior: reduceMotion ? "auto" : "smooth",
-        });
-      });
-    } else {
-      refreshGallery();
-    }
-    void engine.refresh();
-  }
-
-  async function generateFromPrompt() {
-    if (generating || prompt.trim().length === 0) {
-      return;
-    }
-    const dimensions = aspectRatioById(aspectRatio);
-    const input: GenerateImageInput = {
-      prompt: prompt.trim(),
-      width: dimensions.width,
-      height: dimensions.height,
-      isRgba,
-      binId: activeBinId,
-      referencePaths: references,
-      loras,
-    };
-    const result = await generation.generate(input);
-    if (result !== null) {
-      showResult(result);
-    }
-  }
-
-  async function unloadNow() {
-    setConfirmUnload(false);
-    await engine.freeVram();
-  }
-
-  function requestFreeVram() {
-    if (endpointActive) {
-      return;
-    }
-    if (engine.busy || engine.status?.running !== true) {
-      return;
-    }
-    if (
-      generating ||
-      engine.status.starting ||
-      engine.status.generating
-    ) {
-      setConfirmUnload(true);
-    } else {
-      void unloadNow();
-    }
-  }
-
-  function advancedSaved(next: AdvancedSettings) {
-    advanced.apply(next);
-    if (next.endpointUrl !== null && loras.length > 0) {
-      setLoras([]);
-    }
-    void engine.refresh();
-  }
+  const {
+    bins,
+    activeBinId,
+    binsFailure,
+    refreshBins,
+    generations,
+    galleryStatus,
+    galleryFailure,
+    refreshGallery,
+    galleryScroll,
+    prompt,
+    setPrompt,
+    aspectRatio,
+    setAspectRatio,
+    isRgba,
+    setIsRgba,
+    references,
+    referenceNotice,
+    addReferences,
+    removeReference,
+    loras,
+    setLoras,
+    selectedGeneration,
+    setSelectedGeneration,
+    brushSource,
+    setBrushSource,
+    settingsOpen,
+    setSettingsOpen,
+    newBinOpen,
+    setNewBinOpen,
+    confirmUnload,
+    setConfirmUnload,
+    generation,
+    engine,
+    advanced,
+    generating,
+    endpointActive,
+    referenceLimit,
+    referenceLimitReached,
+    brushDisabled,
+    selectBin,
+    binCreated,
+    useGenerationAsReference,
+    reusePrompt,
+    openBrush,
+    showResult,
+    generateFromPrompt,
+    unloadNow,
+    requestFreeVram,
+    advancedSaved,
+  } = useStudioWorkspace({ workspace, profile });
 
   return (
-    <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-[#f6f1e7] text-stone-900">
+    <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-canvas text-slate-900">
       <StudioHeader
         bins={bins}
         activeBinId={activeBinId}
@@ -566,7 +302,7 @@ function StudioWorkspace({
           width="max-w-md"
         >
           <div className="p-5 sm:p-6">
-            <p className="text-sm leading-6 text-stone-600">
+            <p className="text-sm leading-6 text-slate-600">
               The engine is still working or starting. Stopping it now frees
               its VRAM immediately, but any image being generated will fail.
               You can generate again afterward.
@@ -575,7 +311,7 @@ function StudioWorkspace({
               <button
                 type="button"
                 onClick={() => setConfirmUnload(false)}
-                className="rounded-full border border-stone-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-stone-700 transition-colors hover:border-stone-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                className="rounded-full border border-slate-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
               >
                 Keep generating
               </button>
@@ -583,7 +319,7 @@ function StudioWorkspace({
                 type="button"
                 disabled={engine.busy}
                 onClick={() => void unloadNow()}
-                className="rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-stone-50 transition-colors hover:bg-stone-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-60"
+                className="rounded-full bg-slate-900 px-4 py-2 text-xs font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-60"
               >
                 Free VRAM
               </button>

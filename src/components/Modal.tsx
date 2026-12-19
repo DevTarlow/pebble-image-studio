@@ -70,17 +70,17 @@ export function Modal({
       aria-labelledby={titleId}
       className={`modal-panel w-full ${width} p-3 sm:p-5`}
     >
-      <section className="flex max-h-full min-h-0 w-full flex-col overflow-hidden rounded-[28px] border border-white/70 bg-[#fbf8f2] shadow-[0_28px_90px_rgba(41,31,18,0.32)] outline-none">
-        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-stone-200/70 px-5 py-4 sm:px-6">
+      <section className="flex max-h-full min-h-0 w-full flex-col overflow-hidden rounded-[28px] border border-white/70 bg-surface shadow-[0_28px_90px_rgba(41,31,18,0.32)] outline-none">
+        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200/70 px-5 py-4 sm:px-6">
           <div>
             <h1
               id={titleId}
-              className="font-serif text-2xl font-medium tracking-tight text-stone-950"
+              className="font-serif text-2xl font-medium tracking-tight text-slate-950"
             >
               {title}
             </h1>
             {subtitle !== undefined && (
-              <p className="mt-1 text-xs leading-5 text-stone-500">
+              <p className="mt-1 text-xs leading-5 text-slate-500">
                 {subtitle}
               </p>
             )}
@@ -89,7 +89,7 @@ export function Modal({
             type="button"
             onClick={() => dialog.current?.close()}
             aria-label="Close"
-            className="flex size-9 shrink-0 items-center justify-center rounded-full border border-stone-300/70 bg-white/70 text-stone-500 transition-colors hover:border-stone-400 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            className="flex size-9 shrink-0 items-center justify-center rounded-full border border-slate-300/70 bg-white/70 text-slate-500 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
           >
             <svg
               viewBox="0 0 20 20"

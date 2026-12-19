@@ -8,12 +8,7 @@ import {
   describeCommandFailure,
   type CommandFailure,
 } from "./lib/errors";
-import {
-  CARD,
-  EYEBROW,
-  STEP_DESCRIPTION,
-  STEP_TITLE,
-} from "./lib/ui";
+import { CARD, STEP_DESCRIPTION, STEP_TITLE } from "./lib/ui";
 import {
   getWorkspace,
   type WorkspaceSnapshot,
@@ -61,11 +56,10 @@ export default function App() {
       <StudioShell>
         <div className="flex flex-1 items-center py-8">
           <section className={CARD}>
-            <p className={EYEBROW}>Starting up</p>
             <div className="mt-5 flex items-start gap-4" role="status">
               <span
                 aria-hidden="true"
-                className="mt-1 size-7 shrink-0 animate-spin rounded-full border-2 border-stone-200 border-t-amber-700 motion-reduce:animate-none"
+                className="mt-1 size-7 shrink-0 animate-spin rounded-full border-2 border-slate-200 border-t-amber-700 motion-reduce:animate-none"
               />
               <div>
                 <h1 className={STEP_TITLE}>Opening your studio</h1>
@@ -85,7 +79,6 @@ export default function App() {
       <StudioShell>
         <div className="flex flex-1 items-center py-8">
           <section className={CARD}>
-            <p className={EYEBROW}>Starting up</p>
             <h1 className={STEP_TITLE}>We couldn&rsquo;t open your studio.</h1>
             <InlineError failure={state.failure} onRetry={retry} />
           </section>

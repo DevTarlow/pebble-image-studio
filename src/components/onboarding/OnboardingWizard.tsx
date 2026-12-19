@@ -28,7 +28,7 @@ export function OnboardingWizard({
   return (
     <StudioShell
       headerAside={
-        <span className="rounded-full border border-stone-300/80 bg-white/50 px-3 py-1 text-xs font-medium tracking-wide text-stone-600">
+        <span className="rounded-full border border-slate-300/80 bg-white/50 px-3 py-1 text-xs font-medium tracking-wide text-slate-600">
           First-time setup
         </span>
       }
@@ -49,10 +49,10 @@ export function OnboardingWizard({
                   <span
                     className={`grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold ${
                       complete
-                        ? "bg-stone-900 text-stone-50"
+                        ? "bg-slate-900 text-slate-50"
                         : current
                           ? "bg-amber-700 text-white"
-                          : "border border-stone-300 bg-white text-stone-500"
+                          : "border border-slate-300 bg-white text-slate-500"
                     }`}
                   >
                     {complete ? (
@@ -76,7 +76,7 @@ export function OnboardingWizard({
                   </span>
                   <span
                     className={`truncate text-xs font-medium ${
-                      current ? "text-stone-900" : "text-stone-500"
+                      current ? "text-slate-900" : "text-slate-500"
                     }`}
                   >
                     {item.label}
@@ -85,7 +85,7 @@ export function OnboardingWizard({
                     <span
                       aria-hidden="true"
                       className={`ml-1 h-px flex-1 ${
-                        complete ? "bg-stone-400" : "bg-stone-200"
+                        complete ? "bg-slate-400" : "bg-slate-200"
                       }`}
                     />
                   )}

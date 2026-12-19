@@ -6,7 +6,6 @@ import {
   type CommandFailure,
 } from "../../lib/errors";
 import {
-  EYEBROW,
   PRIMARY_BUTTON,
   SECONDARY_BUTTON,
   STEP_DESCRIPTION,
@@ -94,7 +93,6 @@ export function FoldersStep({
 
   return (
     <div>
-      <p className={EYEBROW}>Folders</p>
       <h1 className={STEP_TITLE}>Choose your folders</h1>
       <p className={STEP_DESCRIPTION}>
         Keep your images somewhere you can open yourself. The large model files
@@ -136,7 +134,7 @@ export function FoldersStep({
         />
       </div>
 
-      <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-stone-200/70 pt-5">
+      <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 pt-5">
         <button
           type="button"
           className={SECONDARY_BUTTON}
@@ -184,17 +182,17 @@ function FolderCard({
   return (
     <section
       aria-labelledby={titleId}
-      className="rounded-2xl border border-stone-200 bg-stone-50/80 p-5"
+      className="rounded-2xl border border-slate-200 bg-slate-50/80 p-5"
     >
-      <p className="text-xs font-medium uppercase tracking-[0.12em] text-stone-500">
+      <p className="text-xs font-medium text-slate-500">
         {eyebrow}
       </p>
       <div className="mt-1.5 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h2 id={titleId} className="text-sm font-medium text-stone-900">
+          <h2 id={titleId} className="text-sm font-medium text-slate-900">
             {title}
           </h2>
-          <p className="mt-1 max-w-md text-xs leading-5 text-stone-600">
+          <p className="mt-1 max-w-md text-xs leading-5 text-slate-600">
             {description}
           </p>
         </div>
@@ -210,7 +208,7 @@ function FolderCard({
       </div>
       <p
         className={`mt-4 break-all font-mono text-xs leading-5 ${
-          path === null ? "text-stone-500" : "text-stone-700"
+          path === null ? "text-slate-500" : "text-slate-700"
         }`}
       >
         {path ?? emptyText}

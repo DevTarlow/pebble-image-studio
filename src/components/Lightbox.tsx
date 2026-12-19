@@ -21,7 +21,7 @@ import { InlineError } from "./InlineError";
 import { Modal } from "./Modal";
 
 const SMALL_SECONDARY =
-  "inline-flex items-center justify-center rounded-full border border-stone-300/80 bg-white/70 px-3.5 py-2 text-xs font-medium text-stone-700 transition-colors hover:border-stone-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex items-center justify-center rounded-full border border-slate-300/80 bg-white/70 px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50";
 
 export function Lightbox({
   generation,
@@ -124,7 +124,7 @@ export function Lightbox({
       <div className="grid md:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="checkerboard flex min-h-[22rem] items-center justify-center p-4 md:min-h-[34rem]">
           {imageFailed ? (
-            <p className="max-w-xs text-center text-sm text-stone-600">
+            <p className="max-w-xs text-center text-sm text-slate-600">
               This PNG is missing from the workspace folder.
             </p>
           ) : (
@@ -139,57 +139,54 @@ export function Lightbox({
           )}
         </div>
 
-        <aside className="flex min-w-0 flex-col gap-5 border-t border-stone-200/70 p-5 md:border-l md:border-t-0">
+        <aside className="flex min-w-0 flex-col gap-5 border-t border-slate-200/70 p-5 md:border-l md:border-t-0">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-800">
-              Prompt
-            </p>
-            <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-stone-800">
+            <p className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-800">
               {generation.prompt}
             </p>
           </div>
 
           <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
             <div>
-              <dt className="text-stone-400">Mode</dt>
-              <dd className="mt-0.5 font-medium text-stone-700">
+              <dt className="text-slate-400">Mode</dt>
+              <dd className="mt-0.5 font-medium text-slate-700">
                 {generationModeLabel(generation.mode)}
               </dd>
             </div>
             <div>
-              <dt className="text-stone-400">Seed</dt>
-              <dd className="mt-0.5 font-medium tabular-nums text-stone-700">
+              <dt className="text-slate-400">Seed</dt>
+              <dd className="mt-0.5 font-medium tabular-nums text-slate-700">
                 {generation.seed}
               </dd>
             </div>
             <div>
-              <dt className="text-stone-400">Background</dt>
-              <dd className="mt-0.5 font-medium text-stone-700">
+              <dt className="text-slate-400">Background</dt>
+              <dd className="mt-0.5 font-medium text-slate-700">
                 {generation.isRgba ? "Transparent" : "Opaque"}
               </dd>
             </div>
             <div>
-              <dt className="text-stone-400">References</dt>
-              <dd className="mt-0.5 font-medium tabular-nums text-stone-700">
+              <dt className="text-slate-400">References</dt>
+              <dd className="mt-0.5 font-medium tabular-nums text-slate-700">
                 {generation.references.length}
               </dd>
             </div>
             <div>
-              <dt className="text-stone-400">Bin</dt>
-              <dd className="mt-0.5 truncate font-medium text-stone-700">
+              <dt className="text-slate-400">Bin</dt>
+              <dd className="mt-0.5 truncate font-medium text-slate-700">
                 {binName}
               </dd>
             </div>
             <div>
-              <dt className="text-stone-400">Created</dt>
-              <dd className="mt-0.5 font-medium text-stone-700">
+              <dt className="text-slate-400">Created</dt>
+              <dd className="mt-0.5 font-medium text-slate-700">
                 {formatCreatedAt(generation.createdAt)}
               </dd>
             </div>
             {generation.parentId !== null && (
               <div className="col-span-2">
-                <dt className="text-stone-400">Source</dt>
-                <dd className="mt-0.5 font-medium text-stone-700">
+                <dt className="text-slate-400">Source</dt>
+                <dd className="mt-0.5 font-medium text-slate-700">
                   Brush edit of image #{generation.parentId}
                 </dd>
               </div>
@@ -206,7 +203,7 @@ export function Lightbox({
                   ? "Wait for the current generation to finish."
                   : "Copy this prompt into the prompt bar"
               }
-              className="col-span-2 inline-flex items-center justify-center rounded-full bg-stone-900 px-4 py-2.5 text-xs font-medium text-stone-50 transition-colors hover:bg-stone-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-[#fbf8f2] disabled:cursor-not-allowed disabled:bg-stone-400"
+              className="col-span-2 inline-flex items-center justify-center rounded-full bg-slate-900 px-4 py-2.5 text-xs font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:bg-slate-400"
             >
               Reuse Prompt
             </button>
@@ -240,7 +237,7 @@ export function Lightbox({
 
           {failure !== null && <InlineError failure={failure} />}
 
-          <div className="border-t border-stone-200/70 pt-4">
+          <div className="border-t border-slate-200/70 pt-4">
             <button
               type="button"
               disabled={busy !== null}
@@ -250,14 +247,14 @@ export function Lightbox({
               {busy === "folder" ? "Opening folder…" : "Open in Folder"}
             </button>
 
-            <label className="mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-stone-400">
+            <label className="mt-4 block text-xs font-semibold text-slate-400">
               Move to bin
               <div className="mt-1.5 flex gap-2">
                 <select
                   value={moveTarget}
                   disabled={busy !== null}
                   onChange={(event) => setMoveTarget(event.target.value)}
-                  className="h-9 min-w-0 flex-1 rounded-full border border-stone-300/80 bg-white/70 px-3 text-xs font-medium text-stone-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+                  className="h-9 min-w-0 flex-1 rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
                 >
                   <option value="unfiled">Unfiled</option>
                   {bins.map((bin) => (
@@ -270,14 +267,14 @@ export function Lightbox({
                   type="button"
                   disabled={moveDisabled}
                   onClick={() => void moveImage()}
-                  className="inline-flex h-9 shrink-0 items-center justify-center rounded-full bg-stone-900 px-3.5 text-xs font-medium text-stone-50 transition-colors hover:bg-stone-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:bg-stone-400"
+                  className="inline-flex h-9 shrink-0 items-center justify-center rounded-full bg-slate-900 px-3.5 text-xs font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:bg-slate-400"
                 >
                   {busy === "move" ? "Moving…" : "Move"}
                 </button>
               </div>
             </label>
 
-            <div className="mt-4 border-t border-stone-200/70 pt-4">
+            <div className="mt-4 border-t border-slate-200/70 pt-4">
               {confirmDelete ? (
                 <div className="rounded-2xl border border-red-200/80 bg-red-50/70 p-3">
                   <p className="text-xs font-medium text-red-900">
@@ -292,7 +289,7 @@ export function Lightbox({
                       type="button"
                       disabled={busy !== null}
                       onClick={() => setConfirmDelete(false)}
-                      className="inline-flex flex-1 items-center justify-center rounded-full border border-stone-300/80 bg-white/70 px-3 py-1.5 text-xs font-medium text-stone-700 transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+                      className="inline-flex flex-1 items-center justify-center rounded-full border border-slate-300/80 bg-white/70 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
                     >
                       Keep
                     </button>

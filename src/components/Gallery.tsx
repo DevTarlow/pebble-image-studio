@@ -1,13 +1,35 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
 import type { CommandFailure } from "../lib/errors";
 import { joinPath } from "../lib/studio";
-import type { Generation } from "../lib/workspace";
+import { ensureGenerationThumbnail, type Generation } from "../lib/workspace";
 import { InlineError } from "./InlineError";
+
+const MASONRY_GAP = 12;
+const MASONRY_ROW = 1;
+
+function columnCountForWidth(width: number): number {
+  if (width >= 1024) {
+    return 4;
+  }
+  if (width >= 640) {
+    return 3;
+  }
+  return 2;
+}
+
+function rowSpanForHeight(height: number): number {
+  return Math.max(
+    1,
+    Math.ceil((height + MASONRY_GAP) / (MASONRY_ROW + MASONRY_GAP)),
+  );
+}
 
 function GalleryCard({
   generation,
   workspacePath,
+  columnWidth,
   actionsDisabled,
   referenceLimitReached,
   onOpen,
@@ -18,6 +40,7 @@ function GalleryCard({
 }: {
   generation: Generation;
   workspacePath: string;
+  columnWidth: number;
   actionsDisabled: boolean;
   referenceLimitReached: boolean;
   onOpen: (generation: Generation) => void;
@@ -27,12 +50,39 @@ function GalleryCard({
   brushDisabled: boolean;
 }) {
   const filePath = joinPath(workspacePath, generation.filename);
+  const fullSrc = convertFileSrc(filePath);
+  const [thumbnailSrc, setThumbnailSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    ensureGenerationThumbnail(generation.filename)
+      .then((relative) => {
+        if (alive) {
+          setThumbnailSrc(convertFileSrc(joinPath(workspacePath, relative)));
+        }
+      })
+      .catch(() => {
+        // Thumbnails are an optimization; the full PNG remains the fallback.
+      });
+    return () => {
+      alive = false;
+    };
+  }, [generation.filename, workspacePath]);
+
+  const imageHeight =
+    columnWidth > 0 && generation.width > 0
+      ? (columnWidth * generation.height) / generation.width
+      : 0;
+  const rowSpan = imageHeight > 0 ? rowSpanForHeight(imageHeight) : 1;
   const preview = generation.prompt.length > 72
     ? `${generation.prompt.slice(0, 72)}…`
     : generation.prompt;
 
   return (
-    <article className="group relative mb-3 break-inside-avoid">
+    <article
+      className="group relative"
+      style={{ gridRowEnd: `span ${rowSpan}` }}
+    >
       <div className="relative overflow-hidden rounded-2xl border border-white/70 bg-white/60 shadow-[0_12px_35px_-24px_rgba(62,51,38,0.5)]">
         <button
           type="button"
@@ -41,22 +91,23 @@ function GalleryCard({
           className="checkerboard block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600"
         >
           <img
-            src={convertFileSrc(filePath)}
+            src={thumbnailSrc ?? fullSrc}
             alt={generation.prompt}
             width={generation.width}
             height={generation.height}
             loading="lazy"
             decoding="async"
+            onError={() => setThumbnailSrc(null)}
             className="block h-auto w-full transition-transform duration-500 ease-out group-hover:scale-[1.025] motion-reduce:transition-none"
           />
         </button>
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-center gap-1.5 bg-gradient-to-t from-stone-950/80 via-stone-950/45 to-transparent px-2.5 pb-2.5 pt-10 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-center gap-1.5 bg-gradient-to-t from-slate-950/80 via-slate-950/45 to-transparent px-2.5 pb-2.5 pt-10 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
           <button
             type="button"
             disabled={actionsDisabled}
             onClick={() => onReusePrompt(generation)}
-            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[13px] font-medium text-stone-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[13px] font-medium text-slate-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Reuse prompt
           </button>
@@ -69,7 +120,7 @@ function GalleryCard({
                 ? "Reference limit reached for this GPU."
                 : "Add this image as a reference"
             }
-            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[13px] font-medium text-stone-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[13px] font-medium text-slate-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Use as reference
           </button>
@@ -82,7 +133,7 @@ function GalleryCard({
                 ? "Wait for the current generation to finish."
                 : "Paint an area and describe a change"
             }
-            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[13px] font-medium text-stone-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[13px] font-medium text-slate-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Brush edit
           </button>
@@ -121,13 +172,35 @@ export function Gallery({
   referenceLimitReached: boolean;
   activeBinName: string | null;
 }) {
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [columnCount, setColumnCount] = useState(2);
+  const [columnWidth, setColumnWidth] = useState(0);
+
+  useLayoutEffect(() => {
+    const element = gridRef.current;
+    if (element === null) {
+      return;
+    }
+    const measure = (width: number) => {
+      const cols = columnCountForWidth(width);
+      setColumnCount(cols);
+      setColumnWidth((width - MASONRY_GAP * (cols - 1)) / cols);
+    };
+    measure(element.clientWidth);
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? 0;
+      if (width > 0) {
+        measure(width);
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [generations.length]);
+
   if (status === "failed") {
     return (
       <div className="mx-auto w-full max-w-xl">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-800">
-          Gallery
-        </p>
-        <h2 className="mt-2 font-serif text-3xl text-stone-950">
+        <h2 className="font-serif text-3xl text-slate-950">
           We couldn&rsquo;t load your images.
         </h2>
         {failure !== null && <InlineError failure={failure} onRetry={onRetry} />}
@@ -140,10 +213,7 @@ export function Gallery({
       <div aria-busy="true" aria-label="Loading gallery">
         <div className="mb-4 flex items-end justify-between">
           <div>
-            <p className="text-[13px] font-semibold uppercase tracking-[0.2em] text-amber-800">
-              {activeBinName === null ? "All images" : "Project bin"}
-            </p>
-            <h2 className="mt-1 font-serif text-3xl font-medium tracking-tight text-stone-950">
+            <h2 className="mt-1 font-serif text-3xl font-medium tracking-tight text-slate-950">
               {activeBinName ?? "All images"}
             </h2>
           </div>
@@ -165,22 +235,19 @@ export function Gallery({
   if (generations.length === 0) {
     return (
       <div className="flex min-h-[55vh] items-center justify-center">
-        <div className="flex w-full max-w-2xl flex-col items-center rounded-[32px] border border-dashed border-stone-300/90 bg-[#fbf8f2]/70 px-6 py-14 text-center">
+        <div className="flex w-full max-w-2xl flex-col items-center rounded-[32px] border border-dashed border-slate-300/90 bg-surface/70 px-6 py-14 text-center">
           <div className="flex size-14 items-center justify-center rounded-full border border-white/70 bg-white/85 shadow-sm">
             <span
               aria-hidden="true"
-              className="checkerboard size-7 rounded-lg border border-stone-300"
+              className="checkerboard size-7 rounded-lg border border-slate-300"
             />
           </div>
-          <p className="mt-5 text-[13px] font-semibold uppercase tracking-[0.2em] text-amber-800">
-            {activeBinName === null ? "A fresh canvas" : activeBinName}
-          </p>
-          <h2 className="mt-2 font-serif text-3xl font-medium tracking-tight text-stone-950">
+          <h2 className="mt-5 font-serif text-3xl font-medium tracking-tight text-slate-950">
             {activeBinName === null
               ? "Nothing here yet."
               : "This bin is still empty."}
           </h2>
-          <p className="mt-3 max-w-md text-sm leading-6 text-stone-600">
+          <p className="mt-3 max-w-md text-sm leading-6 text-slate-600">
             Write a prompt below and press Generate. Your PNGs will land here,
             ready to reuse, reference, or brush-edit.
           </p>
@@ -193,23 +260,28 @@ export function Gallery({
     <div>
       <div className="mb-4 flex items-end justify-between gap-4">
         <div>
-          <p className="text-[13px] font-semibold uppercase tracking-[0.2em] text-amber-800">
-            {activeBinName === null ? "All images" : "Project bin"}
-          </p>
-          <h2 className="mt-1 font-serif text-3xl font-medium tracking-tight text-stone-950">
+          <h2 className="mt-1 font-serif text-3xl font-medium tracking-tight text-slate-950">
             {activeBinName ?? "All images"}
-            <span className="ml-2 align-middle text-sm font-sans font-normal tracking-normal text-stone-400">
+            <span className="ml-2 align-middle text-sm font-sans font-normal tracking-normal text-slate-400">
               {generations.length}
             </span>
           </h2>
         </div>
       </div>
-      <div className="columns-2 md:columns-3 xl:columns-4">
+      <div
+        ref={gridRef}
+        className="grid gap-3"
+        style={{
+          gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`,
+          gridAutoRows: `${MASONRY_ROW}px`,
+        }}
+      >
         {generations.map((generation) => (
           <GalleryCard
             key={generation.id}
             generation={generation}
             workspacePath={workspacePath}
+            columnWidth={columnWidth}
             actionsDisabled={actionsDisabled}
             referenceLimitReached={referenceLimitReached}
             onOpen={onOpen}

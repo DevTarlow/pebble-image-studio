@@ -28,12 +28,12 @@ export class ErrorBoundary extends Component<
   render() {
     if (this.state.message !== null) {
       return (
-        <main className="flex min-h-screen items-center justify-center bg-[#f6f1e7] p-6 text-stone-900">
-          <section className="w-full max-w-xl rounded-[28px] border border-stone-200/80 bg-[#fffdf9]/90 p-6 shadow-[0_28px_90px_-52px_rgba(62,53,44,0.5)] sm:p-10">
-            <h1 className="font-serif text-3xl font-medium tracking-tight text-stone-950">
+        <main className="flex min-h-screen items-center justify-center bg-canvas p-6 text-slate-900">
+          <section className="w-full max-w-xl rounded-[28px] border border-slate-200/80 bg-raised/90 p-6 shadow-[0_28px_90px_-52px_rgba(62,53,44,0.5)] sm:p-10">
+            <h1 className="font-serif text-3xl font-medium tracking-tight text-slate-950">
               Something went wrong.
             </h1>
-            <p className="mt-3 max-w-xl text-sm leading-6 text-stone-600">
+            <p className="mt-3 max-w-xl text-sm leading-6 text-slate-600">
               The studio hit an unexpected error. Your images and workspace
               are safe on disk.
             </p>

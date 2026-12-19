@@ -13,7 +13,7 @@ function engineLabel(status: EngineStatus | null): EnginePill {
     return {
       label: "Sleeping",
       description: "The engine is not loaded. Its VRAM is free.",
-      dot: "bg-stone-400",
+      dot: "bg-slate-400",
       pulse: false,
     };
   }
@@ -82,29 +82,26 @@ export function StudioHeader({
   const engineRunning = !externalEndpoint && engineStatus?.running === true;
 
   return (
-    <header className="relative z-30 shrink-0 border-b border-stone-200/70 bg-[#f8f3ea]/90 backdrop-blur">
+    <header className="relative z-30 shrink-0 border-b border-slate-200/70 bg-canvas/90 backdrop-blur">
       <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3 sm:px-6">
         <div className="flex shrink-0 items-center gap-2.5">
           <div
             aria-hidden="true"
-            className="grid size-9 shrink-0 place-items-center rounded-2xl bg-[#3e352c] shadow-sm"
+            className="grid size-9 shrink-0 place-items-center rounded-2xl bg-brand-ink shadow-sm"
           >
-            <div className="size-[18px] rounded-[48%_52%_46%_54%] bg-[#f3e9db]" />
+            <div className="size-[18px] rounded-[48%_52%_46%_54%] bg-brand-pebble" />
           </div>
-          <p className="font-serif text-base font-semibold tracking-tight text-stone-950">
+          <p className="font-serif text-base font-semibold tracking-tight text-slate-950">
             Pebble
           </p>
         </div>
 
         <div
           aria-hidden="true"
-          className="hidden h-6 w-px bg-stone-200 lg:block"
+          className="hidden h-6 w-px bg-slate-200 lg:block"
         />
 
         <div className="flex min-w-0 items-center gap-2">
-          <span className="hidden text-[13px] font-semibold uppercase tracking-[0.16em] text-stone-400 md:inline">
-            Project bin
-          </span>
           <label className="sr-only" htmlFor="studio-bin">
             Project bin
           </label>
@@ -117,7 +114,7 @@ export function StudioHeader({
                 event.target.value === "all" ? null : Number(event.target.value),
               )
             }
-            className="h-9 w-36 truncate rounded-full border border-stone-300/80 bg-white/70 px-3 text-xs font-medium text-stone-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 sm:w-44"
+            className="h-9 w-36 truncate rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 sm:w-44"
           >
             <option value="all">All images</option>
             {bins.map((bin) => (
@@ -130,7 +127,7 @@ export function StudioHeader({
             type="button"
             disabled={binsLocked}
             onClick={onNewBin}
-            className="inline-flex h-9 items-center gap-1 rounded-full border border-stone-300/80 bg-white/70 px-3 text-xs font-medium text-stone-600 transition-colors hover:border-stone-400 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span aria-hidden="true">+</span> New Bin
           </button>
@@ -138,7 +135,7 @@ export function StudioHeader({
 
         <div className="ml-auto flex items-center gap-2">
           <div
-            className="flex items-center gap-2 rounded-full border border-stone-200/80 bg-white/60 py-1.5 pl-3 pr-1.5 shadow-sm"
+            className="flex items-center gap-2"
             title={engine.description}
           >
             <span
@@ -147,7 +144,7 @@ export function StudioHeader({
                 engine.pulse ? "animate-pulse motion-reduce:animate-none" : ""
               }`}
             />
-            <span className="text-[13px] font-semibold uppercase tracking-[0.12em] text-stone-600">
+            <span className="text-[13px] font-medium text-slate-600">
               {engine.label}
             </span>
             <button
@@ -161,7 +158,7 @@ export function StudioHeader({
                   ? "Stop the engine and release its VRAM now"
                   : "The engine is already sleeping."
               }
-              className="rounded-full bg-white/85 px-2.5 py-1 text-[13px] font-medium text-stone-700 shadow-sm transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded-full bg-white/85 px-2.5 py-1 text-[13px] font-medium text-slate-700 shadow-sm transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {engineBusy ? "Freeing…" : "Free VRAM"}
             </button>
@@ -172,7 +169,7 @@ export function StudioHeader({
             aria-label="Open settings"
             title="Settings"
             onClick={onOpenSettings}
-            className="flex size-9 shrink-0 items-center justify-center rounded-full border border-stone-300/80 bg-white/60 text-stone-500 transition-colors hover:border-stone-400 hover:bg-white hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            className="flex size-9 shrink-0 items-center justify-center rounded-full border border-slate-300/80 bg-white/60 text-slate-500 transition-colors hover:border-slate-400 hover:bg-white hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
           >
             <svg
               viewBox="0 0 24 24"

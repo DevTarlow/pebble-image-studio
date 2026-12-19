@@ -48,7 +48,7 @@ export function NewBinDialog({
           void submit();
         }}
       >
-        <label className="block text-xs font-medium text-stone-700">
+        <label className="block text-xs font-medium text-slate-700">
           Bin name
           <input
             value={name}
@@ -57,7 +57,7 @@ export function NewBinDialog({
             autoFocus
             disabled={working}
             placeholder="e.g. Storybook pebbles"
-            className="mt-1.5 h-11 w-full rounded-2xl border border-stone-300/80 bg-white px-3.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-amber-500/70 focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
+            className="mt-1.5 h-11 w-full rounded-2xl border border-slate-300/80 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-amber-500/70 focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
           />
         </label>
         {failure !== null && <InlineError failure={failure} />}
@@ -66,14 +66,14 @@ export function NewBinDialog({
             type="button"
             disabled={working}
             onClick={onClose}
-            className="rounded-full border border-stone-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-stone-700 transition-colors hover:border-stone-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+            className="rounded-full border border-slate-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={working || name.trim().length === 0}
-            className="rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-stone-50 transition-colors hover:bg-stone-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:bg-stone-400"
+            className="rounded-full bg-slate-900 px-4 py-2 text-xs font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:bg-slate-400"
           >
             {working ? "Creating…" : "Create bin"}
           </button>

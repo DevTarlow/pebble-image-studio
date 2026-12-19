@@ -91,10 +91,10 @@ function BinsSettings({
     <section>
       <div className="flex items-end justify-between gap-3">
         <div>
-          <h3 className="font-serif text-xl font-medium tracking-tight text-stone-950">
+          <h3 className="font-serif text-xl font-medium tracking-tight text-slate-950">
             Project bins
           </h3>
-          <p className="mt-1 text-xs leading-5 text-stone-500">
+          <p className="mt-1 text-xs leading-5 text-slate-500">
             Bins group your images. New bins are created from the header.
             Deleting a bin keeps its images in All images.
           </p>
@@ -102,9 +102,9 @@ function BinsSettings({
       </div>
 
       {loading ? (
-        <p className="mt-4 text-xs text-stone-400">Loading bins…</p>
+        <p className="mt-4 text-xs text-slate-400">Loading bins…</p>
       ) : bins.length === 0 ? (
-        <p className="mt-4 rounded-2xl border border-dashed border-stone-300 bg-white/50 px-3 py-4 text-center text-xs text-stone-500">
+        <p className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-white/50 px-3 py-4 text-center text-xs text-slate-500">
           No bins yet. Use + New Bin in the header to create one.
         </p>
       ) : (
@@ -112,7 +112,7 @@ function BinsSettings({
           {bins.map((bin) => (
             <li
               key={bin.id}
-              className="rounded-2xl border border-stone-200/80 bg-white/65 px-3.5 py-3"
+              className="rounded-2xl border border-slate-200/80 bg-white/65 px-3.5 py-3"
             >
               {renamingId === bin.id ? (
                 <form
@@ -129,7 +129,7 @@ function BinsSettings({
                     maxLength={80}
                     autoFocus
                     disabled={working || locked}
-                    className="h-9 min-w-0 flex-1 rounded-full border border-stone-300/80 bg-white px-3 text-xs text-stone-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+                    className="h-9 min-w-0 flex-1 rounded-full border border-slate-300/80 bg-white px-3 text-xs text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
                   />
                   <button
                     type="submit"
@@ -138,7 +138,7 @@ function BinsSettings({
                       locked ||
                       renameValue.trim().length === 0
                     }
-                    className="h-9 rounded-full bg-stone-900 px-3.5 text-xs font-medium text-stone-50 transition-colors hover:bg-stone-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:bg-stone-400"
+                    className="h-9 rounded-full bg-slate-900 px-3.5 text-xs font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:bg-slate-400"
                   >
                     Save
                   </button>
@@ -146,17 +146,17 @@ function BinsSettings({
                     type="button"
                     disabled={working}
                     onClick={() => setRenamingId(null)}
-                    className="h-9 rounded-full px-2.5 text-xs text-stone-500 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+                    className="h-9 rounded-full px-2.5 text-xs text-slate-500 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
                   >
                     Cancel
                   </button>
                 </form>
               ) : confirmDeleteId === bin.id ? (
                 <div>
-                  <p className="text-xs font-medium text-stone-800">
+                  <p className="text-xs font-medium text-slate-800">
                     Delete &ldquo;{bin.name}&rdquo;?
                   </p>
-                  <p className="mt-1 text-xs leading-4 text-stone-500">
+                  <p className="mt-1 text-xs leading-4 text-slate-500">
                     Its images will stay in All images. No PNGs are removed.
                   </p>
                   <div className="mt-2.5 flex gap-2">
@@ -164,7 +164,7 @@ function BinsSettings({
                       type="button"
                       disabled={working || locked}
                       onClick={() => setConfirmDeleteId(null)}
-                      className="h-8 rounded-full border border-stone-300/80 bg-white/70 px-3 text-xs font-medium text-stone-700 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+                      className="h-8 rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-700 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
                     >
                       Keep bin
                     </button>
@@ -180,7 +180,7 @@ function BinsSettings({
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-3">
-                  <span className="min-w-0 truncate text-xs font-medium text-stone-700">
+                  <span className="min-w-0 truncate text-xs font-medium text-slate-700">
                     {bin.name}
                   </span>
                   <div className="flex shrink-0 items-center gap-1">
@@ -192,7 +192,7 @@ function BinsSettings({
                         setRenameValue(bin.name);
                         setConfirmDeleteId(null);
                       }}
-                      className="rounded-full px-2.5 py-1 text-xs text-stone-500 hover:bg-stone-100 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+                      className="rounded-full px-2.5 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
                     >
                       Rename
                     </button>
@@ -216,7 +216,7 @@ function BinsSettings({
       )}
 
       {locked && (
-        <p className="mt-3 text-xs leading-4 text-stone-400">
+        <p className="mt-3 text-xs leading-4 text-slate-400">
           Bin changes are paused while an image is generating.
         </p>
       )}
@@ -228,10 +228,10 @@ function BinsSettings({
 function PathRow({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt className="text-xs font-semibold uppercase tracking-[0.16em] text-stone-400">
+      <dt className="text-xs font-semibold text-slate-400">
         {label}
       </dt>
-      <dd className="mt-1 break-all rounded-xl border border-stone-200/70 bg-white/55 px-2.5 py-2 font-mono text-xs leading-4 text-stone-600">
+      <dd className="mt-1 break-all rounded-xl border border-slate-200/70 bg-white/55 px-2.5 py-2 font-mono text-xs leading-4 text-slate-600">
         {value}
       </dd>
     </div>
@@ -369,15 +369,15 @@ function AdvancedSettingsForm({
       </div>
 
       <section>
-        <h3 className="font-serif text-xl font-medium tracking-tight text-stone-950">
+        <h3 className="font-serif text-xl font-medium tracking-tight text-slate-950">
           VRAM cap
         </h3>
-        <p className="mt-1 text-xs leading-5 text-stone-500">
+        <p className="mt-1 text-xs leading-5 text-slate-500">
           Automatic profile cap: {formatGiB(defaultCap)} GiB. The limit stays
           enforced on every launch; this replaces the number. If free VRAM is
           low, the engine also starts below the cap with a 2 GiB safety reserve.
         </p>
-        <label className="mt-3 flex items-start gap-2.5 text-xs text-stone-700">
+        <label className="mt-3 flex items-start gap-2.5 text-xs text-slate-700">
           <input
             type="checkbox"
             checked={overrideVram}
@@ -392,7 +392,7 @@ function AdvancedSettingsForm({
         </label>
         {overrideVram && (
           <div className="mt-3">
-            <label className="text-xs font-semibold uppercase tracking-[0.16em] text-stone-400">
+            <label className="text-xs font-semibold text-slate-400">
               Cap in GiB
               <input
                 type="number"
@@ -405,7 +405,7 @@ function AdvancedSettingsForm({
                   setVramValue(event.target.value);
                   markDirty();
                 }}
-                className="mt-1.5 h-10 w-36 rounded-2xl border border-stone-300/80 bg-white px-3 text-sm tabular-nums text-stone-900 focus:border-amber-500/70 focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
+                className="mt-1.5 h-10 w-36 rounded-2xl border border-slate-300/80 bg-white px-3 text-sm tabular-nums text-slate-900 focus:border-amber-500/70 focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
               />
             </label>
             {vramValid && vramNumber > defaultCap && (
@@ -416,20 +416,20 @@ function AdvancedSettingsForm({
             )}
           </div>
         )}
-        <p className="mt-2 text-xs leading-4 text-stone-400">
+        <p className="mt-2 text-xs leading-4 text-slate-400">
           The new cap applies the next time the built-in engine starts.
         </p>
       </section>
 
-      <section className="border-t border-stone-200/70 pt-6">
-        <h3 className="font-serif text-xl font-medium tracking-tight text-stone-950">
+      <section className="border-t border-slate-200/70 pt-6">
+        <h3 className="font-serif text-xl font-medium tracking-tight text-slate-950">
           Custom endpoint
         </h3>
-        <p className="mt-1 text-xs leading-5 text-stone-500">
+        <p className="mt-1 text-xs leading-5 text-slate-500">
           Bring your own local endpoint by pointing Pebble at a compatible
           sd-server instead of the built-in engine.
         </p>
-        <label className="mt-3 flex items-start gap-2.5 text-xs text-stone-700">
+        <label className="mt-3 flex items-start gap-2.5 text-xs text-slate-700">
           <input
             type="checkbox"
             checked={useEndpoint}
@@ -446,7 +446,7 @@ function AdvancedSettingsForm({
         </label>
         {useEndpoint && (
           <div className="mt-3">
-            <label className="block text-xs font-semibold uppercase tracking-[0.16em] text-stone-400">
+            <label className="block text-xs font-semibold text-slate-400">
               Endpoint URL
               <div className="mt-1.5 flex flex-wrap gap-2">
                 <input
@@ -463,7 +463,7 @@ function AdvancedSettingsForm({
                     markDirty();
                   }}
                   placeholder="http://127.0.0.1:7860"
-                  className="h-10 min-w-0 flex-1 rounded-2xl border border-stone-300/80 bg-white px-3 font-mono text-xs text-stone-800 placeholder:text-stone-400 focus:border-amber-500/70 focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
+                  className="h-10 min-w-0 flex-1 rounded-2xl border border-slate-300/80 bg-white px-3 font-mono text-xs text-slate-800 placeholder:text-slate-400 focus:border-amber-500/70 focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
                 />
                 <button
                   type="button"
@@ -474,7 +474,7 @@ function AdvancedSettingsForm({
                     endpointValue.length === 0
                   }
                   onClick={() => void runTest()}
-                  className="inline-flex h-10 items-center justify-center rounded-full border border-stone-300/80 bg-white/70 px-3.5 text-xs font-medium text-stone-700 transition-colors hover:border-stone-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex h-10 items-center justify-center rounded-full border border-slate-300/80 bg-white/70 px-3.5 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {testStatus === "testing" ? "Testing…" : "Test connection"}
                 </button>
@@ -491,7 +491,7 @@ function AdvancedSettingsForm({
             {testFailure !== null && <InlineError failure={testFailure} />}
           </div>
         )}
-        <p className="mt-2 text-xs leading-5 text-stone-500">
+        <p className="mt-2 text-xs leading-5 text-slate-500">
           With a custom endpoint, local model checks, local model downloads,
           VRAM guardrails, and LoRA attachments do not apply. The endpoint must
           serve a compatible Qwen-Image 2.1 model and manage its own VRAM.
@@ -501,12 +501,12 @@ function AdvancedSettingsForm({
 
       {saveFailure !== null && <InlineError failure={saveFailure} />}
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200/70 pt-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 pt-5">
         <button
           type="button"
           disabled={locked || saving}
           onClick={resetDefaults}
-          className="rounded-full px-2 py-1.5 text-xs font-medium text-stone-500 underline decoration-stone-300 underline-offset-4 transition-colors hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+          className="rounded-full px-2 py-1.5 text-xs font-medium text-slate-500 underline decoration-slate-300 underline-offset-4 transition-colors hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
         >
           Reset to defaults
         </button>
@@ -522,14 +522,14 @@ function AdvancedSettingsForm({
           <button
             type="submit"
             disabled={locked || saving}
-            className="inline-flex h-10 items-center justify-center rounded-full bg-stone-900 px-5 text-xs font-medium text-stone-50 transition-colors hover:bg-stone-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-[#fbf8f2] disabled:cursor-not-allowed disabled:bg-stone-400"
+            className="inline-flex h-10 items-center justify-center rounded-full bg-slate-900 px-5 text-xs font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:bg-slate-400"
           >
             {saving ? "Saving…" : "Save advanced settings"}
           </button>
         </div>
       </div>
       {locked && (
-        <p className="text-xs leading-4 text-stone-400">
+        <p className="text-xs leading-4 text-slate-400">
           Advanced settings are locked while an image is generating.
         </p>
       )}
@@ -619,7 +619,7 @@ export function SettingsModal({
       width="max-w-2xl"
     >
       <div
-        className="sticky top-0 z-10 flex items-center gap-1 border-b border-stone-200/70 bg-[#fbf8f2]/95 px-5 py-2.5 backdrop-blur sm:px-6"
+        className="sticky top-0 z-10 flex items-center gap-1 border-b border-slate-200/70 bg-surface/95 px-5 py-2.5 backdrop-blur sm:px-6"
         role="group"
         aria-label="Settings sections"
       >
@@ -629,8 +629,8 @@ export function SettingsModal({
           onClick={() => setTab("general")}
           className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
             tab === "general"
-              ? "bg-stone-900 text-stone-50"
-              : "text-stone-500 hover:bg-white/70 hover:text-stone-900"
+              ? "bg-slate-900 text-slate-50"
+              : "text-slate-500 hover:bg-white/70 hover:text-slate-900"
           }`}
         >
           General
@@ -642,8 +642,8 @@ export function SettingsModal({
             onClick={() => setTab("advanced")}
             className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
               tab === "advanced"
-                ? "bg-stone-900 text-stone-50"
-                : "text-stone-500 hover:bg-white/70 hover:text-stone-900"
+                ? "bg-slate-900 text-slate-50"
+                : "text-slate-500 hover:bg-white/70 hover:text-slate-900"
             }`}
           >
             Advanced
@@ -654,24 +654,24 @@ export function SettingsModal({
       {tab === "general" && (
         <div className="flex flex-col gap-7 p-5 sm:p-6">
           <section>
-            <h3 className="font-serif text-xl font-medium tracking-tight text-stone-950">
+            <h3 className="font-serif text-xl font-medium tracking-tight text-slate-950">
               Local studio
             </h3>
             <dl className="mt-4 flex flex-col gap-4">
               <PathRow label="Workspace" value={workspacePath} />
               <PathRow label="Models" value={modelsPath} />
               <div>
-                <dt className="text-xs font-semibold uppercase tracking-[0.16em] text-stone-400">
+                <dt className="text-xs font-semibold text-slate-400">
                   Hardware profile
                 </dt>
-                <dd className="mt-1 text-xs text-stone-600">
+                <dd className="mt-1 text-xs text-slate-600">
                   {gpuName ?? "No supported GPU detected"} · {profile.label}
                 </dd>
               </div>
             </dl>
             {modelPlan !== null && modelPlan.legacyFiles.length > 0 && (
-              <div className="mt-4 rounded-2xl border border-stone-200/80 bg-white/60 p-3.5 text-xs leading-5 text-stone-500">
-                <p className="font-medium text-stone-700">
+              <div className="mt-4 rounded-2xl border border-slate-200/80 bg-white/60 p-3.5 text-xs leading-5 text-slate-500">
+                <p className="font-medium text-slate-700">
                   Older model files no longer used by Pebble:
                 </p>
                 <ul className="mt-1.5 space-y-1 font-mono text-xs">
@@ -691,28 +691,28 @@ export function SettingsModal({
               type="button"
               disabled={opening}
               onClick={() => void openFolder()}
-              className="mt-4 inline-flex items-center justify-center rounded-full border border-stone-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-stone-700 transition-colors hover:border-stone-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+              className="mt-4 inline-flex items-center justify-center rounded-full border border-slate-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
             >
               {opening ? "Opening folder…" : "Open workspace folder"}
             </button>
             {folderFailure !== null && <InlineError failure={folderFailure} />}
           </section>
 
-          <div className="border-t border-stone-200/70 pt-6">
+          <div className="border-t border-slate-200/70 pt-6">
             <BinsSettings locked={locked} onBinsChanged={onBinsChanged} />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-200/70 pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 pt-5">
             <button
               type="button"
               onClick={tapVersion}
               title={`Version ${APP_VERSION}`}
-              className="cursor-default rounded-full px-1 py-1 text-xs text-stone-400 focus:outline-none"
+              className="cursor-default rounded-full px-1 py-1 text-xs text-slate-400 focus:outline-none"
             >
               Version {APP_VERSION}
             </button>
             {versionClicks >= 3 && !advancedRevealed && (
-              <span className="text-xs text-stone-400">
+              <span className="text-xs text-slate-400">
                 Keep clicking…
               </span>
             )}
@@ -723,7 +723,7 @@ export function SettingsModal({
       {tab === "advanced" && advancedRevealed && (
         <div>
           {advancedLoading && advanced === null && (
-            <p className="p-5 text-xs text-stone-400 sm:p-6">
+            <p className="p-5 text-xs text-slate-400 sm:p-6">
               Loading advanced settings…
             </p>
           )}

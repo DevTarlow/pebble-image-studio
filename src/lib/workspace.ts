@@ -153,3 +153,9 @@ export async function deleteGeneration(
 ): Promise<DeleteGenerationResult> {
   return invoke<DeleteGenerationResult>("delete_generation", { input });
 }
+
+export async function ensureGenerationThumbnail(
+  filename: string,
+): Promise<string> {
+  return invoke<string>("ensure_generation_thumbnail", { filename });
+}

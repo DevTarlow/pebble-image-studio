@@ -309,6 +309,15 @@ async fn delete_generation(
 }
 
 #[tauri::command]
+async fn ensure_generation_thumbnail(
+    filename: String,
+    workspace: State<'_, WorkspaceManager>,
+) -> Result<String, CommandError> {
+    let workspace = workspace.inner().clone();
+    run_workspace_task(move || workspace.ensure_generation_thumbnail(&filename)).await
+}
+
+#[tauri::command]
 async fn set_models_folder(
     path: String,
     workspace: State<'_, WorkspaceManager>,
@@ -564,6 +573,7 @@ pub fn run() {
             create_generation,
             update_generation,
             delete_generation,
+            ensure_generation_thumbnail,
             set_models_folder,
             get_model_plan,
             download_models,

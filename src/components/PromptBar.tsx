@@ -37,12 +37,12 @@ function ReferenceChip({
 
   return (
     <div
-      className="flex min-w-0 items-center gap-2 rounded-2xl border border-stone-200/80 bg-white/80 py-1.5 pl-1.5 pr-1.5 shadow-sm"
+      className="flex min-w-0 items-center gap-2 rounded-2xl border border-slate-200/80 bg-white/80 py-1.5 pl-1.5 pr-1.5 shadow-sm"
       title={path}
     >
-      <span className="checkerboard flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-stone-200/80">
+      <span className="checkerboard flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200/80">
         {failed ? (
-          <span className="text-[13px] font-semibold uppercase tracking-wide text-stone-400">
+          <span className="text-[13px] font-semibold uppercase tracking-wide text-slate-400">
             IMG
           </span>
         ) : (
@@ -54,7 +54,7 @@ function ReferenceChip({
           />
         )}
       </span>
-      <span className="max-w-28 truncate text-xs font-medium text-stone-700">
+      <span className="max-w-28 truncate text-xs font-medium text-slate-700">
         {name}
       </span>
       <button
@@ -62,7 +62,7 @@ function ReferenceChip({
         disabled={disabled}
         onClick={() => onRemove(path)}
         aria-label={`Remove reference ${name}`}
-        className="flex size-6 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:pointer-events-none disabled:opacity-40"
+        className="flex size-6 shrink-0 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:pointer-events-none disabled:opacity-40"
       >
         <svg
           viewBox="0 0 16 16"
@@ -258,10 +258,10 @@ export function PromptBar({
   const generateLabel = generating ? "Generating…" : "Generate";
 
   return (
-    <footer className="relative z-20 shrink-0 border-t border-stone-200/70 bg-gradient-to-t from-[#ede5d6] via-[#f4eee2] to-[#f6f1e7] px-3 pb-4 pt-3 sm:px-5 sm:pb-5">
+    <footer className="relative z-20 shrink-0 border-t border-slate-200/70 bg-gradient-to-t from-prompt-from via-prompt-via to-canvas px-3 pb-4 pt-3 sm:px-5 sm:pb-5">
       <div className="mx-auto w-full max-w-6xl">
         <div
-          className={`relative rounded-[28px] border bg-[#fffdf9]/95 p-3 shadow-[0_18px_50px_-28px_rgba(74,58,38,0.55)] backdrop-blur sm:p-4 ${
+          className={`relative rounded-[28px] border bg-raised/95 p-3 shadow-[0_18px_50px_-28px_rgba(74,58,38,0.55)] backdrop-blur sm:p-4 ${
             dragActive
               ? "border-amber-500 ring-2 ring-amber-400/40"
               : "border-white/80"
@@ -290,7 +290,7 @@ export function PromptBar({
                 disabled={generating || atCap}
                 onClick={() => void pickReferences()}
                 aria-describedby={atCap ? "reference-cap-help" : undefined}
-                className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-dashed border-stone-300 bg-white/50 px-3.5 text-xs font-medium text-stone-600 transition-colors hover:border-amber-600 hover:bg-white hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-dashed border-slate-300 bg-white/50 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-amber-600 hover:bg-white hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <span aria-hidden="true" className="text-sm leading-none">
                   +
@@ -300,7 +300,7 @@ export function PromptBar({
               {atCap && (
                 <span
                   id="reference-cap-help"
-                  className="text-[13px] leading-5 text-stone-500"
+                  className="text-[13px] leading-5 text-slate-500"
                 >
                   {maxReferences === 1
                     ? "One reference maximum. Remove it to add a different one."
@@ -308,7 +308,7 @@ export function PromptBar({
                 </span>
               )}
               {references.length > 0 && (
-                <span className="text-[13px] tabular-nums text-stone-400">
+                <span className="text-[13px] tabular-nums text-slate-400">
                   {references.length} / {maxReferences}{" "}
                   {maxReferences === 1 ? "reference" : "references"}
                 </span>
@@ -346,7 +346,7 @@ export function PromptBar({
               rows={2}
               aria-label="Image prompt"
               placeholder="Describe the image you want to make…"
-              className="min-h-[64px] w-full resize-none rounded-2xl border border-stone-200/80 bg-white/70 px-3.5 py-3 text-sm leading-6 text-stone-900 placeholder:text-stone-400 focus:border-amber-500/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
+              className="min-h-[64px] w-full resize-none rounded-2xl border border-slate-200/80 bg-white/70 px-3.5 py-3 text-sm leading-6 text-slate-900 placeholder:text-slate-400 focus:border-amber-500/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
             />
 
             <div className="flex flex-wrap items-center gap-2">
@@ -357,7 +357,7 @@ export function PromptBar({
                 onChange={(event) =>
                   onAspectRatioChange(event.target.value as AspectRatioId)
                 }
-                className="h-9 rounded-full border border-stone-300/80 bg-white/70 px-3 text-xs font-medium text-stone-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+                className="h-9 rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
               >
                 {ASPECT_RATIOS.map((ratio) => (
                   <option key={ratio.id} value={ratio.id}>
@@ -375,12 +375,12 @@ export function PromptBar({
                 className={`inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 ${
                   isRgba
                     ? "border-amber-400/80 bg-amber-50 text-amber-950"
-                    : "border-stone-300/80 bg-white/70 text-stone-600 hover:border-stone-400 hover:text-stone-900"
+                    : "border-slate-300/80 bg-white/70 text-slate-600 hover:border-slate-400 hover:text-slate-900"
                 }`}
               >
                 <span
                   aria-hidden="true"
-                  className="checkerboard size-3.5 rounded-[4px] border border-stone-300/80"
+                  className="checkerboard size-3.5 rounded-[4px] border border-slate-300/80"
                 />
                 Transparent
               </button>
@@ -396,31 +396,31 @@ export function PromptBar({
                       ? "LoRA attachments are available with the built-in engine."
                       : undefined
                   }
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-stone-300/80 bg-white/70 px-3.5 text-xs font-medium text-stone-600 transition-colors hover:border-stone-400 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-300/80 bg-white/70 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   + LoRA
                   {loras.length > 0 && (
-                    <span className="rounded-full bg-stone-900 px-1.5 py-0.5 text-[13px] leading-none text-white">
+                    <span className="rounded-full bg-slate-900 px-1.5 py-0.5 text-[13px] leading-none text-white">
                       {loras.length}
                     </span>
                   )}
                 </button>
 
                 {loraOpen && (
-                  <div className="absolute bottom-full left-0 z-40 mb-3 w-80 rounded-3xl border border-stone-200 bg-[#fffdf9] p-4 shadow-[0_20px_50px_-20px_rgba(65,50,30,0.4)]">
+                  <div className="absolute bottom-full left-0 z-40 mb-3 w-80 rounded-3xl border border-slate-200 bg-raised p-4 shadow-[0_20px_50px_-20px_rgba(65,50,30,0.4)]">
                     <div className="flex items-center justify-between gap-3">
                       <div>
-                        <p className="text-sm font-medium text-stone-900">
+                        <p className="text-sm font-medium text-slate-900">
                           LoRAs
                         </p>
-                        <p className="mt-0.5 text-[13px] leading-4 text-stone-500">
+                        <p className="mt-0.5 text-[13px] leading-4 text-slate-500">
                           Attach .safetensors files to this generation.
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={() => setLoraOpen(false)}
-                        className="rounded-full px-2 py-1 text-[13px] font-medium text-stone-500 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                        className="rounded-full px-2 py-1 text-[13px] font-medium text-slate-500 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
                       >
                         Done
                       </button>
@@ -428,18 +428,18 @@ export function PromptBar({
 
                     <div className="mt-3 max-h-64 space-y-2 overflow-y-auto">
                       {loras.length === 0 ? (
-                        <p className="rounded-2xl border border-dashed border-stone-300 bg-white/50 px-3 py-4 text-center text-[13px] leading-4 text-stone-500">
+                        <p className="rounded-2xl border border-dashed border-slate-300 bg-white/50 px-3 py-4 text-center text-[13px] leading-4 text-slate-500">
                           No LoRAs attached yet.
                         </p>
                       ) : (
                         loras.map((lora) => (
                           <div
                             key={lora.path}
-                            className="rounded-2xl border border-stone-200/80 bg-white/65 p-3"
+                            className="rounded-2xl border border-slate-200/80 bg-white/65 p-3"
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span
-                                className="min-w-0 truncate text-xs font-medium text-stone-700"
+                                className="min-w-0 truncate text-xs font-medium text-slate-700"
                                 title={lora.path}
                               >
                                 {fileNameFromPath(lora.path)}
@@ -448,7 +448,7 @@ export function PromptBar({
                                 type="button"
                                 onClick={() => removeLora(lora.path)}
                                 aria-label={`Remove LoRA ${fileNameFromPath(lora.path)}`}
-                                className="shrink-0 rounded-full px-2 py-0.5 text-[13px] text-stone-400 hover:bg-stone-100 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                                className="shrink-0 rounded-full px-2 py-0.5 text-[13px] text-slate-400 hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
                               >
                                 Remove
                               </button>
@@ -469,7 +469,7 @@ export function PromptBar({
                                 }
                                 className="min-w-0 flex-1 accent-amber-700"
                               />
-                              <span className="w-10 text-right text-[13px] tabular-nums text-stone-500">
+                              <span className="w-10 text-right text-[13px] tabular-nums text-slate-500">
                                 {lora.weight.toFixed(2)}
                               </span>
                             </div>
@@ -481,7 +481,7 @@ export function PromptBar({
                     <button
                       type="button"
                       onClick={() => void pickLoras()}
-                      className="mt-3 inline-flex w-full items-center justify-center rounded-full border border-stone-300 bg-white/70 px-3 py-2 text-xs font-medium text-stone-700 transition-colors hover:border-stone-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                      className="mt-3 inline-flex w-full items-center justify-center rounded-full border border-slate-300 bg-white/70 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
                     >
                       Add LoRA file
                     </button>
@@ -500,7 +500,7 @@ export function PromptBar({
                   disabled={generateDisabled}
                   onClick={onGenerate}
                   title="Generate an image (Ctrl or Cmd + Enter)"
-                  className="inline-flex h-10 min-w-32 items-center justify-center rounded-full bg-stone-900 px-5 text-sm font-medium text-stone-50 transition-colors hover:bg-stone-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-[#fffdf9] disabled:cursor-not-allowed disabled:bg-stone-400"
+                  className="inline-flex h-10 min-w-32 items-center justify-center rounded-full bg-slate-900 px-5 text-sm font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-raised disabled:cursor-not-allowed disabled:bg-slate-400"
                 >
                   {generateLabel}
                 </button>
