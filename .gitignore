@@ -20,3 +20,14 @@ Thumbs.db
 # Local hardware benchmark reports and images
 pebble-benchmark-*/
 pebble-benchmark/
+
+# Local environment files and secrets
+.env
+.env.*
+
+# Local workspace data: SQLite catalogs, thumbnail caches, logs
+*.db
+*.db-wal
+*.db-shm
+.thumbs/
+*.log

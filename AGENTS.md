@@ -38,7 +38,7 @@ It wraps a bundled `stable-diffusion.cpp` (`sd-server` CUDA) sidecar tuned for *
    - Never delete old model files automatically when the supported pack changes. Tell users which files are no longer used and leave the cleanup decision to them.
 
 5. **Progressive Disclosure UI**
-   - Keep the main window clean and single-screen: Header (Bins + VRAM/Free VRAM pill + Settings) → Masonry Gallery → Docked Bottom Prompt Bar.
+   - Keep the main window clean and single-screen: Header (New Bucket / View Buckets + VRAM/Free VRAM pill + Settings) → Masonry Gallery → Docked Bottom Prompt Bar.
    - One model, no tier picker, no quantization picker, no Fast/High Quality toggle, and no 6/8 GB messaging.
    - Keep **Brush/Mask Edit** in a focused modal canvas and **`+ LoRA`** in a collapsible drawer.
    - Hidden **Advanced** controls are limited to the manual VRAM cap and a bring-your-own local `sd-server` endpoint. Reveal the tab by clicking the version number five times in Settings. Do not turn the main screen into Automatic1111.
@@ -70,6 +70,7 @@ pebble-image-studio/
 │   ├── src/bin/pebble-bench.rs
 │   ├── models.json       # The pinned Q4 Turbo pack
 │   └── tauri.conf.json
+├── README.md             # User-facing docs, kept current with the build
 └── AGENTS.md
 ```
 
@@ -88,11 +89,18 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 Do not claim a phase is done until the builds, tests, and any required hardware qualification for that phase are done.
 
+## Development Flow
+- The canonical remote is `origin` at `https://github.com/DevTarlow/pebble-image-studio.git`; work happens on `main`.
+- Commit locally after each completed task once the verification commands above pass, using the repo's conventional style (`feat:`, `fix:`, `perf:`, `docs:`) with a body that says what changed and why.
+- **Never push without being told.** The user pushes, or says "push", when they want local commits on the remote. Committing is always in scope; pushing is not.
+- Keep `README.md` current with the build: any change that alters user-facing behavior, requirements, or documented workflows updates the README in the same task. Weave edits into the existing structure and voice instead of rewriting accurate sections. If `README.md` or this file is missing, create it following best practice.
+- When adding files that hold local data (workspaces, SQLite catalogs, thumbnail caches, benchmark output, engine binaries, env files), extend `.gitignore` in the same task. Nothing local or secret belongs in the repo.
+
 ## Frontend & UI Standards
 - Always invoke and follow the `modern-web-guidance` skill (`.agents/skills/modern-web-guidance/`) whenever creating, modifying, or reviewing HTML, CSS, or frontend UI components; run its `search`/`retrieve` flow before writing ad-hoc UI code.
 - Prioritize native HTML/CSS platform capabilities, semantic markup, and built-in accessibility patterns (e.g. `<dialog>`, popover, landmarks, live regions) before adding custom JavaScript or third-party UI workarounds.
 
 ## Scope Guardrails (v1)
-In scope: NVIDIA CUDA (Windows & Linux), 12 GB+ VRAM and 32 GB+ RAM, Qwen-Image 2.1 Turbo Q4_K_M, Text-to-Image, single-reference editing, Brush/Mask Edit, Transparent RGBA PNGs, LoRAs, Project Bins, Local SQLite + real PNGs, resumable HF downloads, one developer benchmark.
+In scope: NVIDIA CUDA (Windows & Linux), 12 GB+ VRAM and 32 GB+ RAM, Qwen-Image 2.1 Turbo Q4_K_M, Text-to-Image, single-reference editing, Brush/Mask Edit, Transparent RGBA PNGs, LoRAs, Project Buckets, Local SQLite + real PNGs, resumable HF downloads, one developer benchmark.
 
 Out of scope for v1: 6/8 GB cards, more than one reference image, Q6 or base-model quality modes, AMD Vulkan / macOS Metal, video generation, cloud accounts/telemetry, a built-in upscaler, or a multi-model marketplace.

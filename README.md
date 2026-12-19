@@ -58,7 +58,13 @@ not treated as supported.
   resumable SHA-256-verified model download, and a real load-and-generate smoke
   test before setup completes.
 - Text-to-image generation, one-reference editing, transparent PNG output, LoRA
-  attachments, project bins, and a masonry gallery with image metadata.
+  attachments, project buckets, and a masonry gallery with image metadata.
+- A View Buckets bar under the header: click a bucket to filter the gallery, or
+  drag images (or a whole selection) onto a bucket to file them there. Dropping
+  on All images takes them out of their bucket. Cards show their bucket name
+  while at rest.
+- Gallery and lightbox actions for copying the PNG to the clipboard, reusing a
+  prompt, adding an image as a reference, and brush editing.
 - Focused Brush/Mask editing that creates a linked child image.
 - A managed `sd-server` sidecar that starts lazily, keeps the text encoder on
   the CPU, caps VRAM with desktop headroom, sleeps after five minutes idle,
@@ -211,4 +217,4 @@ app's `settings.json`, alongside workspace and models-folder choices.
 ## Project guidance
 
 See [AGENTS.md](AGENTS.md) for the architecture rules, memory guardrails,
-benchmark policy, and contribution conventions.
+benchmark policy, development flow, and contribution conventions.
