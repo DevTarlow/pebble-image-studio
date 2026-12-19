@@ -10,5 +10,9 @@ dist-ssr/
 src-tauri/target/
 src-tauri/gen/schemas/
 
+# Large staged inference binaries; release packaging adds them at build time.
+src-tauri/engine/*
+!src-tauri/engine/README.md
+
 .DS_Store
 Thumbs.db

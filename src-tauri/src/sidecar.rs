@@ -1,0 +1,726 @@
+use std::ffi::OsString;
+use std::fs::File;
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use reqwest::Client;
+use serde::Serialize;
+use tokio::sync::Mutex as AsyncMutex;
+
+use crate::error::CommandError;
+use crate::models::EngineModelFiles;
+use crate::sampling;
+use crate::workspace::GenerationMode;
+
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
+const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SidecarError {
+    #[error("The local image engine isn't installed.")]
+    EngineMissing,
+    #[error("The local image engine couldn't start.")]
+    StartFailed(#[source] std::io::Error),
+    #[error("The local image engine stopped before it was ready.")]
+    StartExited,
+    #[error("The local image engine didn't become ready in time.")]
+    StartTimeout,
+    #[error("We couldn't reserve a local port for the image engine.")]
+    NoPort,
+}
+
+impl From<SidecarError> for CommandError {
+    fn from(error: SidecarError) -> Self {
+        let (code, hint) = match &error {
+            SidecarError::EngineMissing => (
+                "engineNotInstalled",
+                Some(
+                    "The bundled engine is missing. Reinstall Pebble Image Studio, or point \
+                     PEBBLE_SD_SERVER at a compatible sd-server executable."
+                        .to_string(),
+                ),
+            ),
+            SidecarError::StartFailed(_) => (
+                "engineStartFailed",
+                Some(
+                    "Check that the engine binary is executable and that your NVIDIA driver is \
+                     installed."
+                        .to_string(),
+                ),
+            ),
+            SidecarError::StartExited => (
+                "engineStartExited",
+                Some(
+                    "The engine closed while starting. Check the engine log and make sure the \
+                     NVIDIA driver supports CUDA."
+                        .to_string(),
+                ),
+            ),
+            SidecarError::StartTimeout => (
+                "engineStartTimeout",
+                Some(
+                    "The engine took too long to start. Try again, or lower the model size."
+                        .to_string(),
+                ),
+            ),
+            SidecarError::NoPort => (
+                "enginePortUnavailable",
+                Some("Close the app using that local port or try again.".to_string()),
+            ),
+        };
+
+        CommandError::new(code, error.to_string(), hint)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineLaunchConfig {
+    pub mode: GenerationMode,
+    pub models: EngineModelFiles,
+    pub max_vram_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatus {
+    pub running: bool,
+    pub starting: bool,
+    pub generating: bool,
+    pub mode: Option<GenerationMode>,
+    pub idle_seconds: Option<u64>,
+}
+
+#[derive(Clone)]
+pub struct SidecarManager {
+    inner: Arc<SidecarInner>,
+}
+
+struct SidecarInner {
+    binary: Option<PathBuf>,
+    log_path: Option<PathBuf>,
+    work_dir: Option<PathBuf>,
+    idle_timeout: Duration,
+    lifecycle: AsyncMutex<()>,
+    state: Mutex<EngineState>,
+    activity: Mutex<Activity>,
+}
+
+#[derive(Default)]
+struct EngineState {
+    running: Option<RunningEngine>,
+}
+
+struct RunningEngine {
+    child: Child,
+    config: EngineLaunchConfig,
+    base_url: String,
+    starting: bool,
+}
+
+struct Activity {
+    active_generations: usize,
+    last_used: Instant,
+}
+
+pub struct GenerationLease {
+    inner: Arc<SidecarInner>,
+}
+
+impl Drop for GenerationLease {
+    fn drop(&mut self) {
+        if let Ok(mut activity) = self.inner.activity.lock() {
+            activity.active_generations = activity.active_generations.saturating_sub(1);
+            activity.last_used = Instant::now();
+        }
+    }
+}
+
+impl SidecarManager {
+    pub fn new(
+        binary: Option<PathBuf>,
+        log_path: Option<PathBuf>,
+        work_dir: Option<PathBuf>,
+        idle_timeout: Duration,
+    ) -> Self {
+        Self {
+            inner: Arc::new(SidecarInner {
+                binary,
+                log_path,
+                work_dir,
+                idle_timeout,
+                lifecycle: AsyncMutex::new(()),
+                state: Mutex::new(EngineState::default()),
+                activity: Mutex::new(Activity {
+                    active_generations: 0,
+                    last_used: Instant::now(),
+                }),
+            }),
+        }
+    }
+
+    pub fn status(&self) -> EngineStatus {
+        let showing = {
+            let mut state = self.lock_state();
+            match state.running.as_mut() {
+                Some(engine) => match engine.child.try_wait() {
+                    Ok(None) => Some((engine.starting, engine.config.mode)),
+                    _ => {
+                        state.running = None;
+                        None
+                    }
+                },
+                None => None,
+            }
+        };
+
+        let activity = self.lock_activity();
+        let generating = activity.active_generations > 0;
+        let (running, starting, mode) = match showing {
+            Some((starting, mode)) => (true, starting, Some(mode)),
+            None => (false, false, None),
+        };
+        let idle_seconds = if running {
+            Some(activity.last_used.elapsed().as_secs())
+        } else {
+            None
+        };
+
+        EngineStatus {
+            running,
+            starting,
+            generating,
+            mode,
+            idle_seconds,
+        }
+    }
+
+    pub fn acquire_generation(&self) -> GenerationLease {
+        {
+            let mut activity = self.lock_activity();
+            activity.active_generations += 1;
+            activity.last_used = Instant::now();
+        }
+
+        GenerationLease {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+
+    pub async fn ensure_running(&self, config: EngineLaunchConfig) -> Result<String, SidecarError> {
+        let _lifecycle = self.inner.lifecycle.lock().await;
+
+        {
+            let mut state = self.lock_state();
+            let replace = match state.running.as_mut() {
+                Some(engine) => match engine.child.try_wait() {
+                    Ok(None) => engine.config != config,
+                    _ => true,
+                },
+                None => false,
+            };
+
+            if replace {
+                if let Some(mut engine) = state.running.take() {
+                    stop_child(&mut engine.child);
+                }
+            } else if let Some(engine) = state.running.as_ref() {
+                return Ok(engine.base_url.clone());
+            }
+        }
+
+        let (child, base_url) = self.spawn_engine(&config)?;
+        {
+            let mut state = self.lock_state();
+            state.running = Some(RunningEngine {
+                child,
+                config,
+                base_url: base_url.clone(),
+                starting: true,
+            });
+        }
+
+        let client = Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_millis(500))
+            .timeout(Duration::from_secs(2))
+            .build()
+            .map_err(|_| SidecarError::StartExited)?;
+        let started_at = Instant::now();
+
+        loop {
+            {
+                let mut state = self.lock_state();
+                let exited = match state.running.as_mut() {
+                    Some(engine) if engine.base_url == base_url => {
+                        matches!(engine.child.try_wait(), Ok(Some(_)))
+                    }
+                    _ => true,
+                };
+                if exited {
+                    if state
+                        .running
+                        .as_ref()
+                        .is_some_and(|engine| engine.base_url == base_url)
+                    {
+                        state.running = None;
+                    }
+                    return Err(SidecarError::StartExited);
+                }
+            }
+
+            if started_at.elapsed() >= STARTUP_TIMEOUT {
+                self.abort_engine(&base_url);
+                return Err(SidecarError::StartTimeout);
+            }
+
+            let health_url = format!("{base_url}/sdcpp/v1/models/status");
+            if let Ok(response) = client.get(&health_url).send().await {
+                if response.status().is_success() {
+                    break;
+                }
+            }
+
+            tokio::time::sleep(HEALTH_POLL_INTERVAL).await;
+        }
+
+        let mut state = self.lock_state();
+        if let Some(engine) = state.running.as_mut() {
+            if engine.base_url == base_url {
+                engine.starting = false;
+                return Ok(base_url);
+            }
+        }
+        Err(SidecarError::StartExited)
+    }
+
+    pub async fn unload_model(&self) -> Result<(), SidecarError> {
+        let _lifecycle = self.inner.lifecycle.lock().await;
+        self.kill_current();
+        Ok(())
+    }
+
+    pub async fn sleep_if_idle(&self) -> bool {
+        let _lifecycle = self.inner.lifecycle.lock().await;
+        let mut state = self.lock_state();
+        let Some(engine) = state.running.as_ref() else {
+            return false;
+        };
+        if engine.starting {
+            return false;
+        }
+
+        let should_sleep = {
+            let activity = self.lock_activity();
+            activity.active_generations == 0
+                && activity.last_used.elapsed() >= self.inner.idle_timeout
+        };
+
+        if should_sleep {
+            if let Some(mut engine) = state.running.take() {
+                stop_child(&mut engine.child);
+            }
+        }
+
+        should_sleep
+    }
+
+    /// Used by the Tauri exit hook, where awaiting is not possible.
+    pub fn shutdown_now(&self) {
+        self.kill_current();
+    }
+
+    fn kill_current(&self) {
+        let mut state = self.lock_state();
+        if let Some(mut engine) = state.running.take() {
+            stop_child(&mut engine.child);
+        }
+    }
+
+    fn abort_engine(&self, base_url: &str) {
+        let mut state = self.lock_state();
+        let ours = state
+            .running
+            .as_ref()
+            .is_some_and(|engine| engine.base_url == base_url);
+        if ours {
+            if let Some(mut engine) = state.running.take() {
+                stop_child(&mut engine.child);
+            }
+        }
+    }
+
+    fn spawn_engine(&self, config: &EngineLaunchConfig) -> Result<(Child, String), SidecarError> {
+        let binary = self
+            .inner
+            .binary
+            .as_ref()
+            .filter(|path| path.is_file())
+            .ok_or(SidecarError::EngineMissing)?;
+        let port = free_local_port()?;
+        let args = engine_args(config, port);
+
+        let mut command = Command::new(binary);
+        command.args(args).stdin(Stdio::null());
+
+        if let Some(work_dir) = self.inner.work_dir.as_ref() {
+            if work_dir.is_dir() {
+                command.current_dir(work_dir);
+            }
+        }
+
+        prepend_engine_library_path(&mut command, binary);
+        attach_log(&mut command, self.inner.log_path.as_deref());
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let child = command.spawn().map_err(SidecarError::StartFailed)?;
+        Ok((child, format!("http://127.0.0.1:{port}")))
+    }
+
+    fn lock_state(&self) -> MutexGuard<'_, EngineState> {
+        self.inner
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn lock_activity(&self) -> MutexGuard<'_, Activity> {
+        self.inner
+            .activity
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl Drop for SidecarInner {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.state.lock() {
+            if let Some(mut engine) = state.running.take() {
+                stop_child(&mut engine.child);
+            }
+        }
+    }
+}
+
+fn stop_child(child: &mut Child) {
+    if matches!(child.try_wait(), Ok(None)) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+fn free_local_port() -> Result<u16, SidecarError> {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|_| SidecarError::NoPort)?;
+    listener
+        .local_addr()
+        .map(|address| address.port())
+        .map_err(|_| SidecarError::NoPort)
+}
+
+fn prepend_engine_library_path(command: &mut Command, binary: &Path) {
+    let Some(engine_dir) = binary.parent() else {
+        return;
+    };
+
+    let variable = if cfg!(windows) {
+        "PATH"
+    } else if cfg!(target_os = "macos") {
+        "DYLD_LIBRARY_PATH"
+    } else {
+        "LD_LIBRARY_PATH"
+    };
+
+    let mut paths = vec![engine_dir.to_path_buf()];
+    if let Some(existing) = std::env::var_os(variable) {
+        paths.extend(std::env::split_paths(&existing));
+    }
+    if let Ok(joined) = std::env::join_paths(paths) {
+        command.env(variable, joined);
+    }
+}
+
+fn attach_log(command: &mut Command, log_path: Option<&Path>) {
+    let Some(path) = log_path else {
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        return;
+    };
+
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    match File::create(path) {
+        Ok(stdout) => {
+            if let Ok(stderr) = stdout.try_clone() {
+                command
+                    .stdout(Stdio::from(stdout))
+                    .stderr(Stdio::from(stderr));
+            } else {
+                command.stdout(Stdio::from(stdout)).stderr(Stdio::null());
+            }
+        }
+        Err(_) => {
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+        }
+    }
+}
+
+fn engine_args(config: &EngineLaunchConfig, port: u16) -> Vec<OsString> {
+    let mut args: Vec<OsString> = Vec::new();
+
+    add_flag(&mut args, "--listen-ip");
+    add_flag(&mut args, "127.0.0.1");
+    add_flag(&mut args, "--listen-port");
+    add_flag(&mut args, &port.to_string());
+    add_flag(&mut args, "--diffusion-model");
+    args.push(config.models.diffusion_model.as_os_str().to_os_string());
+    add_flag(&mut args, "--vae");
+    args.push(config.models.vae.as_os_str().to_os_string());
+    add_flag(&mut args, "--llm");
+    args.push(config.models.text_encoder.as_os_str().to_os_string());
+    add_flag(&mut args, "--llm_vision");
+    args.push(config.models.mmproj.as_os_str().to_os_string());
+    add_flag(&mut args, "--auto-fit");
+    add_flag(&mut args, "on");
+    add_flag(&mut args, "--max-vram");
+    add_flag(&mut args, &format_vram_gib(config.max_vram_bytes));
+    add_flag(&mut args, "--flash-attn");
+    add_flag(&mut args, "auto");
+    add_flag(&mut args, "--vae-tiling");
+    add_flag(&mut args, "--offload-to-cpu");
+    add_flag(&mut args, "--log-level");
+    add_flag(&mut args, "info");
+
+    if let Some(preset) = sampling::sigma_preset(config.mode) {
+        add_flag(&mut args, "--sigmas");
+        add_flag(&mut args, preset);
+    }
+    add_flag(&mut args, "--steps");
+    add_flag(&mut args, &sampling::steps(config.mode).to_string());
+    add_flag(&mut args, "--cfg-scale");
+    add_flag(
+        &mut args,
+        &format!("{:.1}", sampling::cfg_scale(config.mode)),
+    );
+    add_flag(&mut args, "--sampling-method");
+    add_flag(&mut args, sampling::SAMPLE_METHOD);
+
+    args
+}
+
+fn add_flag(args: &mut Vec<OsString>, value: &str) {
+    args.push(OsString::from(value));
+}
+
+fn format_vram_gib(bytes: u64) -> String {
+    let gib = bytes as f64 / GIB;
+    if (gib - gib.round()).abs() < 0.0001 {
+        format!("{gib:.0}")
+    } else {
+        format!("{gib:.1}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_config(mode: GenerationMode) -> EngineLaunchConfig {
+        EngineLaunchConfig {
+            mode,
+            models: EngineModelFiles {
+                diffusion_model: PathBuf::from("/models/turbo-q4.gguf"),
+                text_encoder: PathBuf::from("/models/text.gguf"),
+                mmproj: PathBuf::from("/models/mmproj.gguf"),
+                vae: PathBuf::from("/models/vae.safetensors"),
+            },
+            max_vram_bytes: 4_831_838_208,
+        }
+    }
+
+    fn args_as_strings(config: &EngineLaunchConfig, port: u16) -> Vec<String> {
+        engine_args(config, port)
+            .into_iter()
+            .map(|value| value.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn value_after(args: &[String], flag: &str) -> Option<String> {
+        let index = args.iter().position(|value| value == flag)?;
+        args.get(index + 1).cloned()
+    }
+
+    #[test]
+    fn launch_arguments_always_carry_the_vram_guardrails() {
+        let args = args_as_strings(&test_config(GenerationMode::Turbo), 18473);
+
+        assert_eq!(
+            value_after(&args, "--listen-ip").as_deref(),
+            Some("127.0.0.1")
+        );
+        assert_eq!(
+            value_after(&args, "--listen-port").as_deref(),
+            Some("18473")
+        );
+        assert_eq!(value_after(&args, "--auto-fit").as_deref(), Some("on"));
+        assert_eq!(value_after(&args, "--max-vram").as_deref(), Some("4.5"));
+        assert_eq!(value_after(&args, "--flash-attn").as_deref(), Some("auto"));
+        assert!(args.iter().any(|value| value == "--vae-tiling"));
+        assert!(args.iter().any(|value| value == "--offload-to-cpu"));
+        assert_eq!(
+            value_after(&args, "--diffusion-model").as_deref(),
+            Some("/models/turbo-q4.gguf")
+        );
+        assert_eq!(
+            value_after(&args, "--vae").as_deref(),
+            Some("/models/vae.safetensors")
+        );
+        assert_eq!(
+            value_after(&args, "--llm").as_deref(),
+            Some("/models/text.gguf")
+        );
+        assert_eq!(
+            value_after(&args, "--llm_vision").as_deref(),
+            Some("/models/mmproj.gguf")
+        );
+    }
+
+    #[test]
+    fn turbo_uses_the_locked_schedule_and_quality_uses_the_base_schedule() {
+        let turbo = args_as_strings(&test_config(GenerationMode::Turbo), 1200);
+        assert_eq!(
+            value_after(&turbo, "--sigmas").as_deref(),
+            Some("qwen-image-2.1-turbo")
+        );
+        assert_eq!(value_after(&turbo, "--steps").as_deref(), Some("8"));
+        assert_eq!(value_after(&turbo, "--cfg-scale").as_deref(), Some("1.0"));
+        assert_eq!(
+            value_after(&turbo, "--sampling-method").as_deref(),
+            Some("euler")
+        );
+
+        let quality = args_as_strings(&test_config(GenerationMode::Quality), 1200);
+        assert_eq!(value_after(&quality, "--sigmas"), None);
+        assert_eq!(value_after(&quality, "--steps").as_deref(), Some("40"));
+        assert_eq!(value_after(&quality, "--cfg-scale").as_deref(), Some("4.0"));
+    }
+
+    #[test]
+    fn formats_tier_caps_in_gib() {
+        assert_eq!(format_vram_gib(4_831_838_208), "4.5");
+        assert_eq!(format_vram_gib(6_442_450_944), "6");
+        assert_eq!(format_vram_gib(10_737_418_240), "10");
+    }
+
+    #[test]
+    fn an_unconfigured_manager_reports_a_sleeping_engine() {
+        let manager = SidecarManager::new(None, None, None, IDLE_TIMEOUT);
+        let status = manager.status();
+
+        assert!(!status.running);
+        assert!(!status.starting);
+        assert!(!status.generating);
+        assert_eq!(status.mode, None);
+        assert_eq!(status.idle_seconds, None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn manages_a_real_child_process_and_sleeps_when_idle() {
+        use std::os::unix::fs::PermissionsExt;
+
+        if std::process::Command::new("python3")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            // The production path does not need Python; only this test's fake
+            // HTTP engine does.
+            return;
+        }
+
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let fake_engine = temporary.path().join("sd-server");
+        std::fs::write(
+            &fake_engine,
+            r#"#!/usr/bin/env python3
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+port = int(sys.argv[sys.argv.index("--listen-port") + 1])
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b'{"state":"empty"}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        pass
+
+HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+"#,
+        )
+        .expect("write fake engine");
+        std::fs::set_permissions(&fake_engine, std::fs::Permissions::from_mode(0o755))
+            .expect("make fake engine executable");
+
+        let manager = SidecarManager::new(
+            Some(fake_engine),
+            Some(temporary.path().join("engine.log")),
+            Some(temporary.path().to_path_buf()),
+            Duration::from_millis(150),
+        );
+        let turbo = test_config(GenerationMode::Turbo);
+
+        let first_url = manager
+            .ensure_running(turbo.clone())
+            .await
+            .expect("engine starts");
+        let status = manager.status();
+        assert!(status.running);
+        assert!(!status.starting);
+        assert_eq!(status.mode, Some(GenerationMode::Turbo));
+
+        let second_url = manager
+            .ensure_running(turbo.clone())
+            .await
+            .expect("same engine is reused");
+        assert_eq!(second_url, first_url);
+
+        let lease = manager.acquire_generation();
+        assert!(manager.status().generating);
+        drop(lease);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(manager.sleep_if_idle().await);
+        assert!(!manager.status().running);
+
+        let turbo_url = manager
+            .ensure_running(turbo)
+            .await
+            .expect("engine restarts");
+        let quality_url = manager
+            .ensure_running(test_config(GenerationMode::Quality))
+            .await
+            .expect("mode change restarts");
+        assert_ne!(turbo_url, quality_url);
+        assert_eq!(manager.status().mode, Some(GenerationMode::Quality));
+
+        manager.unload_model().await.expect("unload");
+        assert!(!manager.status().running);
+    }
+}

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::downloader::{download_and_verify, verify_sha256, DownloadPhase, DownloadProgress};
 use crate::error::CommandError;
+use crate::workspace::GenerationMode;
 
 const MANIFEST_JSON: &str = include_str!("../models.json");
 const MANIFEST_SCHEMA_VERSION: u32 = 1;
@@ -124,6 +125,8 @@ pub enum ModelsError {
     Download(#[from] crate::downloader::DownloadError),
     #[error("The model verification state is inconsistent.")]
     InvalidState,
+    #[error("The required model files are not downloaded and verified yet.")]
+    NotReady { quality: bool },
 }
 
 impl From<std::io::Error> for ModelsError {
@@ -157,6 +160,15 @@ impl From<ModelsError> for CommandError {
                      Try again."
                         .to_string(),
                 ),
+            ),
+            ModelsError::NotReady { quality } => (
+                "modelsNotReady",
+                Some(if *quality {
+                    "Download the High Quality model before using that mode.".to_string()
+                } else {
+                    "Finish downloading and verifying the required models before generating."
+                        .to_string()
+                }),
             ),
             ModelsError::Download(download_error) => match download_error {
                 crate::downloader::DownloadError::ChecksumMismatch => (
@@ -398,6 +410,18 @@ fn select_required<'a>(
     manifest: &'a Manifest,
     tier_quant: &str,
 ) -> Result<Vec<&'a ModelSpec>, ModelsError> {
+    select_for_mode(manifest, tier_quant, GenerationMode::Turbo)
+}
+
+fn select_for_mode<'a>(
+    manifest: &'a Manifest,
+    tier_quant: &str,
+    mode: GenerationMode,
+) -> Result<Vec<&'a ModelSpec>, ModelsError> {
+    let diffusion_role = match mode {
+        GenerationMode::Turbo => ModelRole::Turbo,
+        GenerationMode::Quality => ModelRole::Base,
+    };
     let diffusion = |role: ModelRole| -> Option<&ModelSpec> {
         manifest
             .models
@@ -416,8 +440,8 @@ fn select_required<'a>(
 
     let mut selected = Vec::new();
     selected.push(
-        diffusion(ModelRole::Turbo)
-            .ok_or_else(|| manifest_error("no Turbo model matches the detected VRAM tier"))?,
+        diffusion(diffusion_role)
+            .ok_or_else(|| manifest_error("no diffusion model matches the detected VRAM tier"))?,
     );
 
     for role in [ModelRole::TextEncoder, ModelRole::Mmproj, ModelRole::Vae] {
@@ -431,6 +455,40 @@ fn select_required<'a>(
     }
 
     Ok(selected)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineModelFiles {
+    pub diffusion_model: PathBuf,
+    pub text_encoder: PathBuf,
+    pub mmproj: PathBuf,
+    pub vae: PathBuf,
+}
+
+/// Resolve the exact files the inference engine must load for a mode. Only
+/// files whose SHA-256 verification marker is still valid are accepted.
+pub fn engine_model_files(
+    models_dir: &Path,
+    tier_quant: &str,
+    mode: GenerationMode,
+) -> Result<EngineModelFiles, ModelsError> {
+    let manifest = load_manifest()?;
+    let selected = select_for_mode(&manifest, tier_quant, mode)?;
+
+    for spec in &selected {
+        if inspect_file(models_dir, spec)?.0 != ModelFileState::Ready {
+            return Err(ModelsError::NotReady {
+                quality: mode == GenerationMode::Quality,
+            });
+        }
+    }
+
+    Ok(EngineModelFiles {
+        diffusion_model: models_dir.join(&selected[0].file_name),
+        text_encoder: models_dir.join(&selected[1].file_name),
+        mmproj: models_dir.join(&selected[2].file_name),
+        vae: models_dir.join(&selected[3].file_name),
+    })
 }
 
 pub fn build_plan(models_dir: &Path, tier_quant: &str) -> Result<ModelPlan, ModelsError> {
@@ -868,5 +926,36 @@ mod tests {
         assert!(gate.try_start().is_none());
         drop(permit);
         assert!(gate.try_start().is_some());
+    }
+
+    #[test]
+    fn engine_selection_switches_between_turbo_and_quality_models() {
+        let manifest = load_manifest().expect("valid manifest");
+        let turbo = select_for_mode(&manifest, "Q4_K", GenerationMode::Turbo).expect("Turbo model");
+        let quality =
+            select_for_mode(&manifest, "Q6_K", GenerationMode::Quality).expect("Quality model");
+
+        assert_eq!(turbo[0].role, ModelRole::Turbo);
+        assert_eq!(turbo[0].file_name, "qwen-image-2.1-turbo-Q4_K_M.gguf");
+        assert_eq!(quality[0].role, ModelRole::Base);
+        assert_eq!(quality[0].file_name, "qwen_image_2.1-Q6_K.gguf");
+        assert_eq!(quality[1].file_name, "Qwen3VL-8B-Instruct-Q4_K_M.gguf");
+        assert_eq!(quality[2].file_name, "mmproj-Qwen3VL-8B-Instruct-F16.gguf");
+        assert_eq!(quality[3].file_name, "qwen_image_2.1_vae_bf16.safetensors");
+    }
+
+    #[test]
+    fn engine_refuses_unverified_model_sets() {
+        let temporary = tempdir().expect("temporary directory");
+        let models_dir = temporary.path().join("models");
+        fs::create_dir_all(&models_dir).expect("create models folder");
+
+        let turbo = engine_model_files(&models_dir, "Q4_K", GenerationMode::Turbo)
+            .expect_err("missing Turbo files");
+        assert!(matches!(turbo, ModelsError::NotReady { quality: false }));
+
+        let quality = engine_model_files(&models_dir, "Q4_K", GenerationMode::Quality)
+            .expect_err("missing Quality files");
+        assert!(matches!(quality, ModelsError::NotReady { quality: true }));
     }
 }

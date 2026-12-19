@@ -413,6 +413,16 @@ impl WorkspaceManager {
         Ok(resolved_models_dir(&state, &self.inner.default_models_dir))
     }
 
+    pub fn workspace_directory(&self) -> Result<PathBuf, WorkspaceError> {
+        let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
+        let workspace = state
+            .workspace
+            .as_ref()
+            .ok_or(WorkspaceError::NoWorkspace)?;
+        Ok(PathBuf::from(&workspace.path))
+    }
+
     pub fn set_models_folder(&self, path_text: &str) -> Result<WorkspaceSnapshot, WorkspaceError> {
         let path = validate_models_folder(path_text)?;
         let mut state = self.lock()?;

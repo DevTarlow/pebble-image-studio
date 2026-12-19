@@ -1,12 +1,20 @@
 mod downloader;
 mod error;
+mod generation;
 mod hardware;
 mod models;
+mod sampling;
+mod sidecar;
 mod workspace;
 
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
 use error::CommandError;
+use generation::{GenerateImageInput, GenerationGate, GenerationProgressEvent};
 use hardware::HardwareReport;
 use models::{ModelDownloadEvent, ModelDownloadGate, ModelPlan, ModelsError};
+use sidecar::{EngineStatus, SidecarManager, IDLE_TIMEOUT};
 use tauri::{AppHandle, Emitter, Manager, State};
 use workspace::{
     Bin, DeleteGenerationInput, DeleteGenerationResult, Generation, GenerationChanges,
@@ -226,8 +234,86 @@ async fn complete_onboarding(
     run_workspace_task(move || workspace.complete_onboarding()).await
 }
 
+#[tauri::command]
+async fn generate_image(
+    app: AppHandle,
+    input: GenerateImageInput,
+    workspace: State<'_, WorkspaceManager>,
+    sidecar: State<'_, SidecarManager>,
+    gate: State<'_, GenerationGate>,
+) -> Result<Generation, CommandError> {
+    let workspace = workspace.inner().clone();
+    let sidecar = sidecar.inner().clone();
+    let gate = gate.inner().clone();
+    let event_app = app.clone();
+    let progress = move |event: GenerationProgressEvent| {
+        let _ = event_app.emit("generation-progress", event);
+    };
+
+    generation::generate(input, &workspace, &sidecar, &gate, progress)
+        .await
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
+async fn unload_model(sidecar: State<'_, SidecarManager>) -> Result<EngineStatus, CommandError> {
+    let sidecar = sidecar.inner().clone();
+    sidecar.unload_model().await.map_err(CommandError::from)?;
+    Ok(sidecar.status())
+}
+
+#[tauri::command]
+fn get_engine_status(sidecar: State<'_, SidecarManager>) -> EngineStatus {
+    sidecar.inner().status()
+}
+
+fn resolve_engine_binary(app: &AppHandle) -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("PEBBLE_SD_SERVER") {
+        if !path.is_empty() {
+            return Some(PathBuf::from(path));
+        }
+    }
+
+    let executable = if cfg!(windows) {
+        "sd-server.exe"
+    } else {
+        "sd-server"
+    };
+
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        let candidate = resource_dir.join("engine").join(executable);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    {
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for candidate in [
+            manifest_dir.join("engine").join(executable),
+            manifest_dir.join("binaries").join(executable),
+        ] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
+}
+
+fn prepare_engine_runtime(app: &AppHandle) -> (Option<PathBuf>, Option<PathBuf>) {
+    let Ok(data_dir) = app.path().app_data_dir() else {
+        return (None, None);
+    };
+    let runtime_dir = data_dir.join("engine-runtime");
+    let _ = std::fs::create_dir_all(&runtime_dir);
+    (Some(runtime_dir.join("sd-server.log")), Some(runtime_dir))
+}
+
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
@@ -237,6 +323,24 @@ pub fn run() {
                 models_dir,
             ));
             app.manage(ModelDownloadGate::default());
+
+            let (log_path, work_dir) = prepare_engine_runtime(app.handle());
+            let sidecar = SidecarManager::new(
+                resolve_engine_binary(app.handle()),
+                log_path,
+                work_dir,
+                IDLE_TIMEOUT,
+            );
+            app.manage(sidecar.clone());
+            app.manage(GenerationGate::default());
+
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    let _ = sidecar.sleep_if_idle().await;
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -256,7 +360,18 @@ pub fn run() {
             get_model_plan,
             download_models,
             complete_onboarding,
+            generate_image,
+            unload_model,
+            get_engine_status,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Pebble Image Studio");
+        .build(tauri::generate_context!())
+        .expect("error while building Pebble Image Studio");
+
+    app.run(|app_handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            if let Some(sidecar) = app_handle.try_state::<SidecarManager>() {
+                sidecar.shutdown_now();
+            }
+        }
+    });
 }
