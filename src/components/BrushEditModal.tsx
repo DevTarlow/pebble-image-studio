@@ -309,7 +309,7 @@ export function BrushEditModal({
               </button>
             </div>
 
-            <label className="flex h-9 items-center gap-2 rounded-full border border-stone-300/80 bg-white/60 px-3 text-[11px] text-stone-500">
+            <label className="flex h-9 items-center gap-2 rounded-full border border-stone-300/80 bg-white/60 px-3 text-xs text-stone-500">
               Size
               <input
                 type="range"
@@ -347,6 +347,8 @@ export function BrushEditModal({
                   ref={image}
                   src={convertFileSrc(sourcePath)}
                   alt={source.prompt}
+                  width={source.width}
+                  height={source.height}
                   draggable={false}
                   onLoad={prepareCanvas}
                   onError={() => setImageFailed(true)}
@@ -368,7 +370,7 @@ export function BrushEditModal({
             )}
           </div>
           {canvasFailure !== null && (
-            <p role="alert" className="text-[11px] text-red-700">
+            <p role="alert" className="text-xs text-red-700">
               {canvasFailure}
             </p>
           )}
@@ -376,7 +378,7 @@ export function BrushEditModal({
 
         <aside className="flex min-w-0 flex-col gap-4 border-t border-stone-200/70 p-5 md:border-l md:border-t-0">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-800">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-800">
               Edit instruction
             </p>
             <textarea
@@ -390,7 +392,7 @@ export function BrushEditModal({
             />
           </div>
 
-          <div className="rounded-2xl border border-stone-200/80 bg-white/55 px-3.5 py-3 text-[11px] leading-5 text-stone-500">
+          <div className="rounded-2xl border border-stone-200/80 bg-white/55 px-3.5 py-3 text-xs leading-5 text-stone-500">
             <p>Only the painted area is offered for change.</p>
             <p className="mt-1">
               {hasMask
@@ -411,7 +413,7 @@ export function BrushEditModal({
               {generating ? "Generating…" : "Generate edit"}
             </button>
             {!generating && !canGenerate && (
-              <p className="mt-2 text-center text-[11px] leading-4 text-stone-400">
+              <p className="mt-2 text-center text-xs leading-4 text-stone-400">
                 {!hasMask
                   ? "Paint an area first."
                   : instruction.trim().length === 0

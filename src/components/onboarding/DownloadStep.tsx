@@ -185,7 +185,7 @@ export function DownloadStep({
         counts as ready.
       </p>
 
-      <p className="mt-4 break-all font-mono text-[11px] leading-5 text-stone-500">
+      <p className="mt-4 break-all font-mono text-xs leading-5 text-stone-500">
         Saving to {setup.modelsPath}
       </p>
 
@@ -202,11 +202,11 @@ export function DownloadStep({
       {plan !== null && (
         <>
           {plan.legacyFiles.length > 0 && (
-            <div className="mt-4 rounded-2xl border border-stone-200 bg-white/70 p-3.5 text-[11px] leading-5 text-stone-600">
+            <div className="mt-4 rounded-2xl border border-stone-200 bg-white/70 p-3.5 text-xs leading-5 text-stone-600">
               <p className="font-medium text-stone-800">
                 Older model files are no longer used by this version:
               </p>
-              <ul className="mt-1.5 space-y-1 font-mono text-[10px] text-stone-500">
+              <ul className="mt-1.5 space-y-1 font-mono text-xs text-stone-500">
                 {plan.legacyFiles.map((name) => (
                   <li key={name} className="break-all">
                     {name}
@@ -378,7 +378,7 @@ function ModelFileRow({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <p className="text-sm font-medium text-stone-900">{file.label}</p>
-          <p className="mt-1 break-all font-mono text-[11px] text-stone-500">
+          <p className="mt-1 break-all font-mono text-xs text-stone-500">
             {file.fileName}
           </p>
         </div>

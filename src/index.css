@@ -54,3 +54,57 @@
     background-position: 0 0, 0 8px, 8px -8px, -8px 0;
   }
 }
+
+@layer components {
+  dialog.modal-panel {
+    margin: auto;
+    padding: 0;
+    border: 0;
+    max-width: none;
+    max-height: none;
+    background: transparent;
+    overflow: visible;
+  }
+
+  dialog.modal-panel[open] {
+    display: flex;
+    max-height: 100dvh;
+  }
+
+  dialog.modal-panel::backdrop {
+    background-color: rgb(12 10 9 / 0.55);
+    backdrop-filter: blur(2px);
+  }
+
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.modal-panel[open] {
+    animation: modal-panel-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  dialog.modal-panel[open]::backdrop {
+    animation: modal-backdrop-in 180ms ease-out;
+  }
+}
+
+@keyframes modal-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem) scale(0.98);
+  }
+}
+
+@keyframes modal-backdrop-in {
+  from {
+    opacity: 0;
+  }
+}

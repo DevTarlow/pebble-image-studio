@@ -68,7 +68,7 @@ export function GenerationStatus({ state }: { state: ImageGenerationState }) {
           {stageLabel(progress)}
         </p>
         {fraction !== null && (
-          <span className="shrink-0 text-[11px] tabular-nums text-amber-800">
+          <span className="shrink-0 text-[13px] tabular-nums text-amber-800">
             {Math.round(fraction * 100)}%
           </span>
         )}

@@ -186,7 +186,7 @@ function FolderCard({
       aria-labelledby={titleId}
       className="rounded-2xl border border-stone-200 bg-stone-50/80 p-5"
     >
-      <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-stone-500">
+      <p className="text-xs font-medium uppercase tracking-[0.12em] text-stone-500">
         {eyebrow}
       </p>
       <div className="mt-1.5 flex flex-wrap items-start justify-between gap-4">
@@ -209,7 +209,7 @@ function FolderCard({
         </button>
       </div>
       <p
-        className={`mt-4 break-all font-mono text-[11px] leading-5 ${
+        className={`mt-4 break-all font-mono text-xs leading-5 ${
           path === null ? "text-stone-500" : "text-stone-700"
         }`}
       >

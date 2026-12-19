@@ -156,7 +156,7 @@ function BinsSettings({
                   <p className="text-xs font-medium text-stone-800">
                     Delete &ldquo;{bin.name}&rdquo;?
                   </p>
-                  <p className="mt-1 text-[11px] leading-4 text-stone-500">
+                  <p className="mt-1 text-xs leading-4 text-stone-500">
                     Its images will stay in All images. No PNGs are removed.
                   </p>
                   <div className="mt-2.5 flex gap-2">
@@ -164,7 +164,7 @@ function BinsSettings({
                       type="button"
                       disabled={working || locked}
                       onClick={() => setConfirmDeleteId(null)}
-                      className="h-8 rounded-full border border-stone-300/80 bg-white/70 px-3 text-[11px] font-medium text-stone-700 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+                      className="h-8 rounded-full border border-stone-300/80 bg-white/70 px-3 text-xs font-medium text-stone-700 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
                     >
                       Keep bin
                     </button>
@@ -172,7 +172,7 @@ function BinsSettings({
                       type="button"
                       disabled={working || locked}
                       onClick={() => void removeBin(bin.id)}
-                      className="h-8 rounded-full bg-red-700 px-3 text-[11px] font-medium text-white hover:bg-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-50"
+                      className="h-8 rounded-full bg-red-700 px-3 text-xs font-medium text-white hover:bg-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-50"
                     >
                       {working ? "Deleting…" : "Delete bin"}
                     </button>
@@ -192,7 +192,7 @@ function BinsSettings({
                         setRenameValue(bin.name);
                         setConfirmDeleteId(null);
                       }}
-                      className="rounded-full px-2.5 py-1 text-[11px] text-stone-500 hover:bg-stone-100 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+                      className="rounded-full px-2.5 py-1 text-xs text-stone-500 hover:bg-stone-100 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
                     >
                       Rename
                     </button>
@@ -203,7 +203,7 @@ function BinsSettings({
                         setConfirmDeleteId(bin.id);
                         setRenamingId(null);
                       }}
-                      className="rounded-full px-2.5 py-1 text-[11px] text-red-600/80 hover:bg-red-50 hover:text-red-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-50"
+                      className="rounded-full px-2.5 py-1 text-xs text-red-600/80 hover:bg-red-50 hover:text-red-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-50"
                     >
                       Delete
                     </button>
@@ -216,7 +216,7 @@ function BinsSettings({
       )}
 
       {locked && (
-        <p className="mt-3 text-[11px] leading-4 text-stone-400">
+        <p className="mt-3 text-xs leading-4 text-stone-400">
           Bin changes are paused while an image is generating.
         </p>
       )}
@@ -228,10 +228,10 @@ function BinsSettings({
 function PathRow({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt className="text-[11px] font-semibold uppercase tracking-[0.16em] text-stone-400">
+      <dt className="text-xs font-semibold uppercase tracking-[0.16em] text-stone-400">
         {label}
       </dt>
-      <dd className="mt-1 break-all rounded-xl border border-stone-200/70 bg-white/55 px-2.5 py-2 font-mono text-[11px] leading-4 text-stone-600">
+      <dd className="mt-1 break-all rounded-xl border border-stone-200/70 bg-white/55 px-2.5 py-2 font-mono text-xs leading-4 text-stone-600">
         {value}
       </dd>
     </div>
@@ -392,7 +392,7 @@ function AdvancedSettingsForm({
         </label>
         {overrideVram && (
           <div className="mt-3">
-            <label className="text-[11px] font-semibold uppercase tracking-[0.16em] text-stone-400">
+            <label className="text-xs font-semibold uppercase tracking-[0.16em] text-stone-400">
               Cap in GiB
               <input
                 type="number"
@@ -409,14 +409,14 @@ function AdvancedSettingsForm({
               />
             </label>
             {vramValid && vramNumber > defaultCap && (
-              <p className="mt-2 text-[11px] leading-4 text-amber-800">
+              <p className="mt-2 text-xs leading-4 text-amber-800">
                 This is above the {formatGiB(defaultCap)} GiB profile default and
                 leaves less desktop headroom.
               </p>
             )}
           </div>
         )}
-        <p className="mt-2 text-[11px] leading-4 text-stone-400">
+        <p className="mt-2 text-xs leading-4 text-stone-400">
           The new cap applies the next time the built-in engine starts.
         </p>
       </section>
@@ -446,7 +446,7 @@ function AdvancedSettingsForm({
         </label>
         {useEndpoint && (
           <div className="mt-3">
-            <label className="block text-[11px] font-semibold uppercase tracking-[0.16em] text-stone-400">
+            <label className="block text-xs font-semibold uppercase tracking-[0.16em] text-stone-400">
               Endpoint URL
               <div className="mt-1.5 flex flex-wrap gap-2">
                 <input
@@ -463,7 +463,7 @@ function AdvancedSettingsForm({
                     markDirty();
                   }}
                   placeholder="http://127.0.0.1:7860"
-                  className="h-10 min-w-0 flex-1 rounded-2xl border border-stone-300/80 bg-white px-3 font-mono text-[11px] text-stone-800 placeholder:text-stone-400 focus:border-amber-500/70 focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
+                  className="h-10 min-w-0 flex-1 rounded-2xl border border-stone-300/80 bg-white px-3 font-mono text-xs text-stone-800 placeholder:text-stone-400 focus:border-amber-500/70 focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
                 />
                 <button
                   type="button"
@@ -483,7 +483,7 @@ function AdvancedSettingsForm({
             {testStatus === "success" && (
               <p
                 role="status"
-                className="mt-2 text-[11px] leading-4 text-emerald-700"
+                className="mt-2 text-xs leading-4 text-emerald-700"
               >
                 Endpoint responded. Save to use it.
               </p>
@@ -491,7 +491,7 @@ function AdvancedSettingsForm({
             {testFailure !== null && <InlineError failure={testFailure} />}
           </div>
         )}
-        <p className="mt-2 text-[11px] leading-5 text-stone-500">
+        <p className="mt-2 text-xs leading-5 text-stone-500">
           With a custom endpoint, local model checks, local model downloads,
           VRAM guardrails, and LoRA attachments do not apply. The endpoint must
           serve a compatible Qwen-Image 2.1 model and manage its own VRAM.
@@ -506,7 +506,7 @@ function AdvancedSettingsForm({
           type="button"
           disabled={locked || saving}
           onClick={resetDefaults}
-          className="rounded-full px-2 py-1.5 text-[11px] font-medium text-stone-500 underline decoration-stone-300 underline-offset-4 transition-colors hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+          className="rounded-full px-2 py-1.5 text-xs font-medium text-stone-500 underline decoration-stone-300 underline-offset-4 transition-colors hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
         >
           Reset to defaults
         </button>
@@ -514,7 +514,7 @@ function AdvancedSettingsForm({
           {saved && (
             <span
               role="status"
-              className="text-[11px] font-medium text-emerald-700"
+              className="text-xs font-medium text-emerald-700"
             >
               Advanced settings saved.
             </span>
@@ -529,7 +529,7 @@ function AdvancedSettingsForm({
         </div>
       </div>
       {locked && (
-        <p className="text-[11px] leading-4 text-stone-400">
+        <p className="text-xs leading-4 text-stone-400">
           Advanced settings are locked while an image is generating.
         </p>
       )}
@@ -620,13 +620,12 @@ export function SettingsModal({
     >
       <div
         className="sticky top-0 z-10 flex items-center gap-1 border-b border-stone-200/70 bg-[#fbf8f2]/95 px-5 py-2.5 backdrop-blur sm:px-6"
-        role="tablist"
+        role="group"
         aria-label="Settings sections"
       >
         <button
           type="button"
-          role="tab"
-          aria-selected={tab === "general"}
+          aria-pressed={tab === "general"}
           onClick={() => setTab("general")}
           className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
             tab === "general"
@@ -639,8 +638,7 @@ export function SettingsModal({
         {advancedRevealed && (
           <button
             type="button"
-            role="tab"
-            aria-selected={tab === "advanced"}
+            aria-pressed={tab === "advanced"}
             onClick={() => setTab("advanced")}
             className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
               tab === "advanced"
@@ -663,7 +661,7 @@ export function SettingsModal({
               <PathRow label="Workspace" value={workspacePath} />
               <PathRow label="Models" value={modelsPath} />
               <div>
-                <dt className="text-[11px] font-semibold uppercase tracking-[0.16em] text-stone-400">
+                <dt className="text-xs font-semibold uppercase tracking-[0.16em] text-stone-400">
                   Hardware profile
                 </dt>
                 <dd className="mt-1 text-xs text-stone-600">
@@ -672,11 +670,11 @@ export function SettingsModal({
               </div>
             </dl>
             {modelPlan !== null && modelPlan.legacyFiles.length > 0 && (
-              <div className="mt-4 rounded-2xl border border-stone-200/80 bg-white/60 p-3.5 text-[11px] leading-5 text-stone-500">
+              <div className="mt-4 rounded-2xl border border-stone-200/80 bg-white/60 p-3.5 text-xs leading-5 text-stone-500">
                 <p className="font-medium text-stone-700">
                   Older model files no longer used by Pebble:
                 </p>
-                <ul className="mt-1.5 space-y-1 font-mono text-[10px]">
+                <ul className="mt-1.5 space-y-1 font-mono text-xs">
                   {modelPlan.legacyFiles.map((name) => (
                     <li key={name} className="break-all">
                       {name}
@@ -709,12 +707,12 @@ export function SettingsModal({
               type="button"
               onClick={tapVersion}
               title={`Version ${APP_VERSION}`}
-              className="cursor-default rounded-full px-1 py-1 text-[11px] text-stone-400 focus:outline-none"
+              className="cursor-default rounded-full px-1 py-1 text-xs text-stone-400 focus:outline-none"
             >
               Version {APP_VERSION}
             </button>
             {versionClicks >= 3 && !advancedRevealed && (
-              <span className="text-[10px] text-stone-400">
+              <span className="text-xs text-stone-400">
                 Keep clicking…
               </span>
             )}

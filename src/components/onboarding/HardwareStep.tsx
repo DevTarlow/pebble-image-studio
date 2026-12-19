@@ -243,7 +243,7 @@ function Stat({
 }) {
   return (
     <div className={`bg-[#fffdf9] p-4 ${className}`}>
-      <dt className="text-[11px] font-medium uppercase tracking-[0.12em] text-stone-500">
+      <dt className="text-xs font-medium uppercase tracking-[0.12em] text-stone-500">
         {label}
       </dt>
       <dd

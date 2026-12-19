@@ -358,7 +358,13 @@ function StudioWorkspace({
       setGalleryStatus("ready");
       setGalleryFailure(null);
       window.requestAnimationFrame(() => {
-        galleryScroll.current?.scrollTo({ top: 0, behavior: "smooth" });
+        const reduceMotion = window.matchMedia(
+          "(prefers-reduced-motion: reduce)",
+        ).matches;
+        galleryScroll.current?.scrollTo({
+          top: 0,
+          behavior: reduceMotion ? "auto" : "smooth",
+        });
       });
     } else {
       refreshGallery();

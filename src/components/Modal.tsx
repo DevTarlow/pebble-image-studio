@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 
 export function Modal({
   title,
@@ -13,60 +13,72 @@ export function Modal({
   children: ReactNode;
   width?: string;
 }) {
-  const panel = useRef<HTMLElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   const close = useRef(onClose);
   close.current = onClose;
 
   useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const focusFrame = window.requestAnimationFrame(() => {
-      const active = document.activeElement;
-      if (
-        panel.current !== null &&
-        (active === null || !panel.current.contains(active))
-      ) {
-        panel.current.focus();
-      }
-    });
-
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        close.current();
-      }
+    const element = dialog.current;
+    if (element === null) {
+      return;
+    }
+    if (!element.open) {
+      element.showModal();
     }
 
-    window.addEventListener("keydown", onKeyDown);
+    const handleClose = () => close.current();
+    element.addEventListener("close", handleClose);
+
+    // Light dismiss: a press and a release both outside the dialog bounds.
+    // Test pointer position rather than event.target, because the dialog
+    // itself is the target for backdrop clicks and its own padding.
+    let pressedOutside = false;
+    const isOutside = (event: PointerEvent) => {
+      const rect = element.getBoundingClientRect();
+      return (
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      );
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      pressedOutside = isOutside(event);
+    };
+    const onPointerUp = (event: PointerEvent) => {
+      if (pressedOutside && isOutside(event)) {
+        element.close();
+      }
+    };
+    element.addEventListener("pointerdown", onPointerDown);
+    element.addEventListener("pointerup", onPointerUp);
+
     return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-      window.cancelAnimationFrame(focusFrame);
+      element.removeEventListener("close", handleClose);
+      element.removeEventListener("pointerdown", onPointerDown);
+      element.removeEventListener("pointerup", onPointerUp);
+      if (element.open) {
+        element.close();
+      }
     };
   }, []);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5"
-      role="presentation"
+    <dialog
+      ref={dialog}
+      aria-labelledby={titleId}
+      className={`modal-panel w-full ${width} p-3 sm:p-5`}
     >
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 cursor-default bg-stone-950/55 backdrop-blur-[2px]"
-        onClick={onClose}
-      />
-      <section
-        ref={panel}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        className={`relative z-10 flex max-h-[calc(100vh-1.5rem)] w-full ${width} flex-col overflow-hidden rounded-[28px] border border-white/70 bg-[#fbf8f2] shadow-[0_28px_90px_rgba(41,31,18,0.32)] outline-none`}
-      >
+      <section className="flex max-h-full min-h-0 w-full flex-col overflow-hidden rounded-[28px] border border-white/70 bg-[#fbf8f2] shadow-[0_28px_90px_rgba(41,31,18,0.32)] outline-none">
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-stone-200/70 px-5 py-4 sm:px-6">
           <div>
-            <h2 className="font-serif text-2xl font-medium tracking-tight text-stone-950">
+            <h1
+              id={titleId}
+              className="font-serif text-2xl font-medium tracking-tight text-stone-950"
+            >
               {title}
-            </h2>
+            </h1>
             {subtitle !== undefined && (
               <p className="mt-1 text-xs leading-5 text-stone-500">
                 {subtitle}
@@ -75,7 +87,7 @@ export function Modal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => dialog.current?.close()}
             aria-label="Close"
             className="flex size-9 shrink-0 items-center justify-center rounded-full border border-stone-300/70 bg-white/70 text-stone-500 transition-colors hover:border-stone-400 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
           >
@@ -94,6 +106,6 @@ export function Modal({
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
       </section>
-    </div>
+    </dialog>
   );
 }

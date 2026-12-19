@@ -28,7 +28,7 @@ export function OnboardingWizard({
   return (
     <StudioShell
       headerAside={
-        <span className="rounded-full border border-stone-300/80 bg-white/50 px-3 py-1 text-[11px] font-medium tracking-wide text-stone-600">
+        <span className="rounded-full border border-stone-300/80 bg-white/50 px-3 py-1 text-xs font-medium tracking-wide text-stone-600">
           First-time setup
         </span>
       }
@@ -47,7 +47,7 @@ export function OnboardingWizard({
                   aria-current={current ? "step" : undefined}
                 >
                   <span
-                    className={`grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-semibold ${
+                    className={`grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold ${
                       complete
                         ? "bg-stone-900 text-stone-50"
                         : current

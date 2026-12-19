@@ -131,6 +131,8 @@ export function Lightbox({
             <img
               src={convertFileSrc(joinPath(workspacePath, generation.filename))}
               alt={generation.prompt}
+              width={generation.width}
+              height={generation.height}
               onError={() => setImageFailed(true)}
               className="max-h-[68vh] w-auto max-w-full rounded-xl object-contain shadow-[0_18px_45px_-20px_rgba(30,22,12,0.55)]"
             />
@@ -139,7 +141,7 @@ export function Lightbox({
 
         <aside className="flex min-w-0 flex-col gap-5 border-t border-stone-200/70 p-5 md:border-l md:border-t-0">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-800">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-800">
               Prompt
             </p>
             <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-stone-800">
@@ -248,7 +250,7 @@ export function Lightbox({
               {busy === "folder" ? "Opening folder…" : "Open in Folder"}
             </button>
 
-            <label className="mt-4 block text-[11px] font-semibold uppercase tracking-[0.18em] text-stone-400">
+            <label className="mt-4 block text-xs font-semibold uppercase tracking-[0.18em] text-stone-400">
               Move to bin
               <div className="mt-1.5 flex gap-2">
                 <select
@@ -281,7 +283,7 @@ export function Lightbox({
                   <p className="text-xs font-medium text-red-900">
                     Delete this image permanently?
                   </p>
-                  <p className="mt-1 text-[11px] leading-4 text-red-800/80">
+                  <p className="mt-1 text-xs leading-4 text-red-800/80">
                     The record and its PNG file will be removed from the
                     workspace. This can&rsquo;t be undone.
                   </p>

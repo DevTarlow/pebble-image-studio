@@ -102,7 +102,7 @@ export function StudioHeader({
         />
 
         <div className="flex min-w-0 items-center gap-2">
-          <span className="hidden text-[10px] font-semibold uppercase tracking-[0.16em] text-stone-400 md:inline">
+          <span className="hidden text-[13px] font-semibold uppercase tracking-[0.16em] text-stone-400 md:inline">
             Project bin
           </span>
           <label className="sr-only" htmlFor="studio-bin">
@@ -147,7 +147,7 @@ export function StudioHeader({
                 engine.pulse ? "animate-pulse motion-reduce:animate-none" : ""
               }`}
             />
-            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-stone-600">
+            <span className="text-[13px] font-semibold uppercase tracking-[0.12em] text-stone-600">
               {engine.label}
             </span>
             <button
@@ -161,7 +161,7 @@ export function StudioHeader({
                   ? "Stop the engine and release its VRAM now"
                   : "The engine is already sleeping."
               }
-              className="rounded-full bg-white/85 px-2.5 py-1 text-[11px] font-medium text-stone-700 shadow-sm transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded-full bg-white/85 px-2.5 py-1 text-[13px] font-medium text-stone-700 shadow-sm transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {engineBusy ? "Freeing…" : "Free VRAM"}
             </button>

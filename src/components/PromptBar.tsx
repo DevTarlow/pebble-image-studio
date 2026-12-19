@@ -42,7 +42,7 @@ function ReferenceChip({
     >
       <span className="checkerboard flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-stone-200/80">
         {failed ? (
-          <span className="text-[9px] font-semibold uppercase tracking-wide text-stone-400">
+          <span className="text-[13px] font-semibold uppercase tracking-wide text-stone-400">
             IMG
           </span>
         ) : (
@@ -285,34 +285,30 @@ export function PromptBar({
                   onRemove={onRemoveReference}
                 />
               ))}
-              <div className="group relative">
-                <button
-                  type="button"
-                  disabled={generating || atCap}
-                  onClick={() => void pickReferences()}
-                  aria-describedby={atCap ? "reference-cap-help" : undefined}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-dashed border-stone-300 bg-white/50 px-3.5 text-xs font-medium text-stone-600 transition-colors hover:border-amber-600 hover:bg-white hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+              <button
+                type="button"
+                disabled={generating || atCap}
+                onClick={() => void pickReferences()}
+                aria-describedby={atCap ? "reference-cap-help" : undefined}
+                className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-dashed border-stone-300 bg-white/50 px-3.5 text-xs font-medium text-stone-600 transition-colors hover:border-amber-600 hover:bg-white hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <span aria-hidden="true" className="text-sm leading-none">
+                  +
+                </span>
+                Ref
+              </button>
+              {atCap && (
+                <span
+                  id="reference-cap-help"
+                  className="text-[13px] leading-5 text-stone-500"
                 >
-                  <span aria-hidden="true" className="text-sm leading-none">
-                    +
-                  </span>
-                  Ref
-                </button>
-                {atCap && (
-                  <span
-                    id="reference-cap-help"
-                    role="tooltip"
-                    className="pointer-events-none absolute bottom-full left-0 z-40 mb-2 w-64 rounded-2xl bg-stone-900 px-3 py-2 text-[11px] leading-4 text-stone-100 opacity-0 shadow-xl transition-opacity group-hover:opacity-100"
-                  >
-                    {maxReferences === 1
-                      ? "This setup supports one reference image."
-                      : `This setup supports up to ${maxReferences} reference images.`}
-                    Remove one before adding another.
-                  </span>
-                )}
-              </div>
+                  {maxReferences === 1
+                    ? "One reference maximum. Remove it to add a different one."
+                    : `Up to ${maxReferences} references. Remove one to add another.`}
+                </span>
+              )}
               {references.length > 0 && (
-                <span className="text-[11px] tabular-nums text-stone-400">
+                <span className="text-[13px] tabular-nums text-stone-400">
                   {references.length} / {maxReferences}{" "}
                   {maxReferences === 1 ? "reference" : "references"}
                 </span>
@@ -322,13 +318,13 @@ export function PromptBar({
             {referenceNotice !== null && (
               <p
                 role="status"
-                className="text-[11px] leading-4 text-amber-800"
+                className="text-[13px] leading-4 text-amber-800"
               >
                 {referenceNotice}
               </p>
             )}
             {pickerError !== null && (
-              <p role="alert" className="text-[11px] leading-4 text-red-700">
+              <p role="alert" className="text-[13px] leading-4 text-red-700">
                 {pickerError}
               </p>
             )}
@@ -404,7 +400,7 @@ export function PromptBar({
                 >
                   + LoRA
                   {loras.length > 0 && (
-                    <span className="rounded-full bg-stone-900 px-1.5 py-0.5 text-[10px] leading-none text-white">
+                    <span className="rounded-full bg-stone-900 px-1.5 py-0.5 text-[13px] leading-none text-white">
                       {loras.length}
                     </span>
                   )}
@@ -417,14 +413,14 @@ export function PromptBar({
                         <p className="text-sm font-medium text-stone-900">
                           LoRAs
                         </p>
-                        <p className="mt-0.5 text-[11px] leading-4 text-stone-500">
+                        <p className="mt-0.5 text-[13px] leading-4 text-stone-500">
                           Attach .safetensors files to this generation.
                         </p>
                       </div>
                       <button
                         type="button"
                         onClick={() => setLoraOpen(false)}
-                        className="rounded-full px-2 py-1 text-[11px] font-medium text-stone-500 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                        className="rounded-full px-2 py-1 text-[13px] font-medium text-stone-500 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
                       >
                         Done
                       </button>
@@ -432,7 +428,7 @@ export function PromptBar({
 
                     <div className="mt-3 max-h-64 space-y-2 overflow-y-auto">
                       {loras.length === 0 ? (
-                        <p className="rounded-2xl border border-dashed border-stone-300 bg-white/50 px-3 py-4 text-center text-[11px] leading-4 text-stone-500">
+                        <p className="rounded-2xl border border-dashed border-stone-300 bg-white/50 px-3 py-4 text-center text-[13px] leading-4 text-stone-500">
                           No LoRAs attached yet.
                         </p>
                       ) : (
@@ -452,7 +448,7 @@ export function PromptBar({
                                 type="button"
                                 onClick={() => removeLora(lora.path)}
                                 aria-label={`Remove LoRA ${fileNameFromPath(lora.path)}`}
-                                className="shrink-0 rounded-full px-2 py-0.5 text-[11px] text-stone-400 hover:bg-stone-100 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                                className="shrink-0 rounded-full px-2 py-0.5 text-[13px] text-stone-400 hover:bg-stone-100 hover:text-stone-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
                               >
                                 Remove
                               </button>
@@ -473,7 +469,7 @@ export function PromptBar({
                                 }
                                 className="min-w-0 flex-1 accent-amber-700"
                               />
-                              <span className="w-10 text-right text-[11px] tabular-nums text-stone-500">
+                              <span className="w-10 text-right text-[13px] tabular-nums text-stone-500">
                                 {lora.weight.toFixed(2)}
                               </span>
                             </div>
@@ -490,7 +486,7 @@ export function PromptBar({
                       Add LoRA file
                     </button>
                     {loraError !== null && (
-                      <p role="alert" className="mt-2 text-[11px] text-red-700">
+                      <p role="alert" className="mt-2 text-[13px] text-red-700">
                         {loraError}
                       </p>
                     )}

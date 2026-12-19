@@ -43,6 +43,8 @@ function GalleryCard({
           <img
             src={convertFileSrc(filePath)}
             alt={generation.prompt}
+            width={generation.width}
+            height={generation.height}
             loading="lazy"
             decoding="async"
             className="block h-auto w-full transition-transform duration-500 ease-out group-hover:scale-[1.025] motion-reduce:transition-none"
@@ -54,7 +56,7 @@ function GalleryCard({
             type="button"
             disabled={actionsDisabled}
             onClick={() => onReusePrompt(generation)}
-            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[10px] font-medium text-stone-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[13px] font-medium text-stone-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Reuse prompt
           </button>
@@ -67,7 +69,7 @@ function GalleryCard({
                 ? "Reference limit reached for this GPU."
                 : "Add this image as a reference"
             }
-            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[10px] font-medium text-stone-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[13px] font-medium text-stone-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Use as reference
           </button>
@@ -80,7 +82,7 @@ function GalleryCard({
                 ? "Wait for the current generation to finish."
                 : "Paint an area and describe a change"
             }
-            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[10px] font-medium text-stone-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="pointer-events-auto rounded-full bg-white/90 px-2.5 py-1.5 text-[13px] font-medium text-stone-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Brush edit
           </button>
@@ -138,7 +140,7 @@ export function Gallery({
       <div aria-busy="true" aria-label="Loading gallery">
         <div className="mb-4 flex items-end justify-between">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-800">
+            <p className="text-[13px] font-semibold uppercase tracking-[0.2em] text-amber-800">
               {activeBinName === null ? "All images" : "Project bin"}
             </p>
             <h2 className="mt-1 font-serif text-3xl font-medium tracking-tight text-stone-950">
@@ -151,7 +153,7 @@ export function Gallery({
             (height, index) => (
               <div
                 key={index}
-                className={`${height} animate-pulse rounded-2xl border border-white/60 bg-white/55`}
+                className={`${height} animate-pulse rounded-2xl border border-white/60 bg-white/55 motion-reduce:animate-none`}
               />
             ),
           )}
@@ -170,7 +172,7 @@ export function Gallery({
               className="checkerboard size-7 rounded-lg border border-stone-300"
             />
           </div>
-          <p className="mt-5 text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-800">
+          <p className="mt-5 text-[13px] font-semibold uppercase tracking-[0.2em] text-amber-800">
             {activeBinName === null ? "A fresh canvas" : activeBinName}
           </p>
           <h2 className="mt-2 font-serif text-3xl font-medium tracking-tight text-stone-950">
@@ -191,7 +193,7 @@ export function Gallery({
     <div>
       <div className="mb-4 flex items-end justify-between gap-4">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-800">
+          <p className="text-[13px] font-semibold uppercase tracking-[0.2em] text-amber-800">
             {activeBinName === null ? "All images" : "Project bin"}
           </p>
           <h2 className="mt-1 font-serif text-3xl font-medium tracking-tight text-stone-950">
