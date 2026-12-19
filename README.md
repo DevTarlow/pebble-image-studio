@@ -142,3 +142,7 @@ Changing either stops the built-in engine so the new setting applies on your nex
 ## Project guidance
 
 See [AGENTS.md](AGENTS.md) for architecture rules, memory guardrails, benchmark policy, and contribution conventions.
+
+## License
+
+MIT. See [LICENSE](LICENSE) for the full text.

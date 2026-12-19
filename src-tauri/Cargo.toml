@@ -3,6 +3,7 @@ name = "pebble-image-studio"
 version = "0.1.0"
 description = "Local-first image generation studio for Qwen-Image 2.1."
 authors = ["Pebble Image Studio contributors"]
+license = "MIT"
 edition = "2021"
 default-run = "pebble-image-studio"
 
