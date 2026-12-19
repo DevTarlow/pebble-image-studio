@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
+import { copyImageFileToClipboard } from "../lib/clipboard";
 import {
   describeCommandFailure,
   type CommandFailure,
@@ -55,6 +56,10 @@ export function Lightbox({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [failure, setFailure] = useState<CommandFailure | null>(null);
   const [imageFailed, setImageFailed] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">(
+    "idle",
+  );
+  const copyTimer = useRef<number | null>(null);
 
   useEffect(() => {
     setMoveTarget(
@@ -64,7 +69,20 @@ export function Lightbox({
     setConfirmDelete(false);
     setFailure(null);
     setImageFailed(false);
+    setCopyStatus("idle");
+    if (copyTimer.current !== null) {
+      window.clearTimeout(copyTimer.current);
+      copyTimer.current = null;
+    }
   }, [generation.id]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimer.current !== null) {
+        window.clearTimeout(copyTimer.current);
+      }
+    };
+  }, []);
 
   const targetBinId =
     moveTarget === "unfiled" ? null : Number(moveTarget);
@@ -112,6 +130,23 @@ export function Lightbox({
     } finally {
       setBusy(null);
     }
+  }
+
+  async function copyImage() {
+    if (copyTimer.current !== null) {
+      window.clearTimeout(copyTimer.current);
+      copyTimer.current = null;
+    }
+    try {
+      await copyImageFileToClipboard(workspacePath, generation.filename);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("failed");
+    }
+    copyTimer.current = window.setTimeout(() => {
+      setCopyStatus("idle");
+      copyTimer.current = null;
+    }, 2000);
   }
 
   return (
@@ -172,7 +207,7 @@ export function Lightbox({
               </dd>
             </div>
             <div>
-              <dt className="text-slate-400">Bin</dt>
+              <dt className="text-slate-400">Bucket</dt>
               <dd className="mt-0.5 truncate font-medium text-slate-700">
                 {binName}
               </dd>
@@ -233,7 +268,32 @@ export function Lightbox({
             >
               Brush Edit
             </button>
+            <button
+              type="button"
+              onClick={() => void copyImage()}
+              disabled={imageFailed}
+              title={
+                imageFailed
+                  ? "The PNG is missing from the workspace folder."
+                  : "Copy the PNG image to your clipboard"
+              }
+              className={`col-span-2 ${SMALL_SECONDARY}`}
+            >
+              {copyStatus === "copied"
+                ? "Copied"
+                : copyStatus === "failed"
+                  ? "Copy failed"
+                  : "Copy Image"}
+            </button>
           </div>
+
+          <span role="status" className="sr-only">
+            {copyStatus === "copied"
+              ? "Image copied to clipboard"
+              : copyStatus === "failed"
+                ? "Copying the image to the clipboard failed"
+                : ""}
+          </span>
 
           {failure !== null && <InlineError failure={failure} />}
 
@@ -248,7 +308,7 @@ export function Lightbox({
             </button>
 
             <label className="mt-4 block text-xs font-semibold text-slate-400">
-              Move to bin
+              Move to bucket
               <div className="mt-1.5 flex gap-2">
                 <select
                   value={moveTarget}

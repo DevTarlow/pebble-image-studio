@@ -36,8 +36,8 @@ export function NewBinDialog({
 
   return (
     <Modal
-      title="New project bin"
-      subtitle="A bin keeps a group of images together. You can rename or delete it later."
+      title="New project bucket"
+      subtitle="A bucket keeps a group of images together. You can rename or delete it later."
       onClose={onClose}
       width="max-w-md"
     >
@@ -49,7 +49,7 @@ export function NewBinDialog({
         }}
       >
         <label className="block text-xs font-medium text-slate-700">
-          Bin name
+          Bucket name
           <input
             value={name}
             onChange={(event) => setName(event.target.value)}
@@ -75,7 +75,7 @@ export function NewBinDialog({
             disabled={working || name.trim().length === 0}
             className="rounded-full bg-slate-900 px-4 py-2 text-xs font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:bg-slate-400"
           >
-            {working ? "Creating…" : "Create bin"}
+            {working ? "Creating…" : "Create bucket"}
           </button>
         </div>
       </form>

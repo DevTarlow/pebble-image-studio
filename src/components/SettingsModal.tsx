@@ -92,20 +92,20 @@ function BinsSettings({
       <div className="flex items-end justify-between gap-3">
         <div>
           <h3 className="font-serif text-xl font-medium tracking-tight text-slate-950">
-            Project bins
+            Project buckets
           </h3>
           <p className="mt-1 text-xs leading-5 text-slate-500">
-            Bins group your images. New bins are created from the header.
-            Deleting a bin keeps its images in All images.
+            Buckets group your images. New buckets are created from the header.
+            Deleting a bucket keeps its images in All images.
           </p>
         </div>
       </div>
 
       {loading ? (
-        <p className="mt-4 text-xs text-slate-400">Loading bins…</p>
+        <p className="mt-4 text-xs text-slate-400">Loading buckets…</p>
       ) : bins.length === 0 ? (
         <p className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-white/50 px-3 py-4 text-center text-xs text-slate-500">
-          No bins yet. Use + New Bin in the header to create one.
+          No buckets yet. Use + New Bucket in the header to create one.
         </p>
       ) : (
         <ul className="mt-4 space-y-2">
@@ -166,7 +166,7 @@ function BinsSettings({
                       onClick={() => setConfirmDeleteId(null)}
                       className="h-8 rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-700 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
                     >
-                      Keep bin
+                      Keep bucket
                     </button>
                     <button
                       type="button"
@@ -174,7 +174,7 @@ function BinsSettings({
                       onClick={() => void removeBin(bin.id)}
                       className="h-8 rounded-full bg-red-700 px-3 text-xs font-medium text-white hover:bg-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-50"
                     >
-                      {working ? "Deleting…" : "Delete bin"}
+                      {working ? "Deleting…" : "Delete bucket"}
                     </button>
                   </div>
                 </div>
@@ -217,7 +217,7 @@ function BinsSettings({
 
       {locked && (
         <p className="mt-3 text-xs leading-4 text-slate-400">
-          Bin changes are paused while an image is generating.
+          Bucket changes are paused while an image is generating.
         </p>
       )}
       {failure !== null && <InlineError failure={failure} />}
