@@ -27,7 +27,17 @@ export function Modal({
       element.showModal();
     }
 
-    const handleClose = () => close.current();
+// close() queues the close event as a task instead of firing it
+    // synchronously, so an event queued by a previous effect cleanup can
+    // fire after a StrictMode re-setup reopened the dialog and re-attached
+    // this listener. Only treat the event as a real close when the dialog
+    // is actually closed.
+    const handleClose = () => {
+      if (element.open) {
+        return;
+      }
+      close.current();
+    };
     element.addEventListener("close", handleClose);
 
     // Light dismiss: a press and a release both outside the dialog bounds.
@@ -70,7 +80,11 @@ export function Modal({
       aria-labelledby={titleId}
       className={`modal-panel w-full ${width} p-3 sm:p-5`}
     >
-      <section className="flex max-h-full min-h-0 w-full flex-col overflow-hidden rounded-[28px] border border-white/70 bg-surface shadow-[0_28px_90px_rgba(41,31,18,0.32)] outline-none">
+{/* The height cap uses viewport units, not a percentage: the dialog's
+          height is fit-content, and WebKit resolves a percentage max-height
+          against that indefinite height as zero, collapsing the panel to its
+          borders. The caps mirror the dialog's p-3 / sm:p-5 padding. */}
+      <section className="flex max-h-[calc(100dvh_-_1.5rem)] min-h-0 w-full flex-col overflow-hidden rounded-[28px] border border-white/70 bg-surface shadow-[0_28px_90px_rgba(41,31,18,0.32)] outline-none sm:max-h-[calc(100dvh_-_2.5rem)]">
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200/70 px-5 py-4 sm:px-6">
           <div>
             <h1
