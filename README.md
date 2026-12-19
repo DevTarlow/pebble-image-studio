@@ -1,5 +1,8 @@
 # Pebble Image Studio
 
+> [!WARNING]
+> Pebble Image Studio is still under active development and changing a lot right now. There is no current release yet, though one is coming soon.
+
 Pebble Image Studio is a local desktop app for generating and editing images with Qwen-Image 2.1 Turbo. It is built with Tauri v2 (Rust) and Vite + React + TypeScript, and runs a local [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) `sd-server` process for you.
 
 Everything stays on your PC. Your images are real PNG files in a workspace folder you pick, tracked by a local `studio.db` SQLite database. There are no accounts, cloud uploads, or telemetry. It is a focused v1 build, so the hardware target and model setup are kept tight on purpose.
