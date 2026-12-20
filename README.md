@@ -26,7 +26,7 @@ You need:
 
 Cards with more than 12 GB of VRAM run the same pack. The RAM check leaves room for firmware-reserved memory, so a PC sold as 32 GB should pass even if your OS reports slightly less.
 
-Those totals are the floor. Before loading the model, Pebble also checks live free VRAM, available system RAM, and disk space. Pebble always holds back **2 GB** for your desktop and requires at least **8.5 GB of free VRAM** for text-to-image, transparent PNGs, and brush/mask edits, or **10 GB of free VRAM** for reference edits (and onboarding's smoke test). If another app is holding too much memory, Pebble stops and tells you how much is free and how much more to clear so your PC doesn't start swapping or run out of memory. Close other GPU-heavy apps and try again.
+Those totals are the floor. Before loading the model, Pebble also checks live free VRAM, available system RAM, and disk space. Pebble always holds back **2 GB** for your desktop and requires at least **8.5 GB of free VRAM** for text-to-image and transparent PNGs, or **10 GB of free VRAM** for reference edits, brush edits, and onboarding's smoke test. If another app is holding too much memory, Pebble stops and tells you how much is free and how much more to clear so your PC doesn't start swapping or run out of memory. Close other GPU-heavy apps and try again.
 
 ## Model profile
 
@@ -42,7 +42,7 @@ Each file is pinned by repository, revision, size, and SHA-256 hash in `src-taur
 ## Features
 
 - First-run onboarding walks through the hardware check, workspace and models folder setup, a resumable SHA-256-verified download, and a small load-and-generate smoke test before marking the app ready.
-- Text-to-image generation, single-reference editing, transparent PNG output, LoRA attachments, and a focused Brush/Mask editor (with a scaled brush cursor, undo, keyboard shortcuts, and a Stop button) that saves edits as linked child images.
+- Text-to-image generation, single-reference editing, transparent PNG output, LoRA attachments, and a focused Brush/Mask editor (with a red highlight overlay, scaled brush cursor, undo, keyboard shortcuts, and a Stop button) that sends an annotated reference alongside the mask, blends edits back over the untouched original pixels, and saves results as linked child images.
 - A masonry gallery with image metadata. It shows 36 images per page (6 x 6) with Prev and Next controls below the grid. You can switch thumbnail size (small, medium, large) and sort order (newest or oldest first), and Pebble remembers your choice. Multi-select lets you select the page, move images to a bucket, or delete them in bulk.
 - Project buckets via the View Buckets bar under the header. Click a bucket to filter, or drag one image or a whole selection onto a bucket to file it. Drop onto All images to pull it back out. Cards show their bucket name at rest.
 - Quick actions in the gallery and lightbox to copy the PNG, prompt, or seed, browse previous/next images with arrow keys, jump back to a brush edit's parent image, reuse a prompt, add an image as a reference, or jump into brush editing.

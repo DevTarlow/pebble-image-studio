@@ -25,13 +25,13 @@ const GIB_BYTES: u64 = 1024 * 1024 * 1024;
 /// launch budget never consumes the last free bytes on the device.
 const LAUNCH_VRAM_RESERVE_BYTES: u64 = 2 * GIB_BYTES;
 /// Minimum free VRAM required before starting the engine for a single-reference
-/// edit. One 1024×1024 reference peaks near 11 GB total on a 12 GB card.
+/// edit or a brush edit (which passes the annotated source image as a
+/// reference). One 1024×1024 reference peaks near 10–11 GB total on a 12 GB card.
 pub const MINIMUM_LAUNCH_FREE_VRAM_BYTES: u64 = 10 * GIB_BYTES;
 /// Minimum free VRAM required before starting the engine for non-reference jobs
-/// (text-to-image, transparent PNG, and brush/mask edits). Measured at
-/// `--max-vram 6.5` (8.5 GiB free minus the 2 GiB reserve) on the baseline
-/// RTX 3060 12 GB with zero warnings: mask edits peaked at 7.21 GB total and
-/// text-to-image peaked at 7.87–7.96 GB total.
+/// (text-to-image and transparent PNG). Measured at `--max-vram 6.5` (8.5 GiB
+/// free minus the 2 GiB reserve) on the baseline RTX 3060 12 GB with zero
+/// warnings: text-to-image peaked at 7.87–7.96 GB total.
 pub const MINIMUM_NON_REF_FREE_VRAM_BYTES: u64 = 8 * GIB_BYTES + 512 * 1024 * 1024;
 /// Developer-only escape hatch used by `pebble-bench` when characterizing the
 /// lowest safe budget. The studio never sets this.
@@ -143,7 +143,7 @@ impl From<SidecarError> for CommandError {
                 let hint = if *for_reference {
                     format!(
                         "Free about {} more GPU memory, or remove the reference image \
-                         (text-to-image and brush edits need 8.5 GB free).",
+                         (text-to-image needs 8.5 GB free; reference and brush edits need 10 GB).",
                         format_gb(shortfall)
                     )
                 } else {

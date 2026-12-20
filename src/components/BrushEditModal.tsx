@@ -21,7 +21,7 @@ type HistorySnapshot = { overlay: ImageData; mask: ImageData };
 const MAX_UNDO_STEPS = 15;
 const MIN_BRUSH_SIZE = 8;
 const MAX_BRUSH_SIZE = 200;
-const MASK_PREVIEW_COLOR = "#f59e0b";
+const MASK_PREVIEW_COLOR = "#ef4444";
 
 function getCanvas2D(
   canvas: HTMLCanvasElement | null,
@@ -347,7 +347,7 @@ export function BrushEditModal({
         "source-over",
       );
     } else {
-      // Paint opaque amber on the canvas and apply uniform translucency via
+      // Paint opaque red on the canvas and apply uniform translucency via
       // CSS opacity so overlapping strokes never stack into blotches.
       paintSegment(
         topContext,
@@ -628,7 +628,7 @@ export function BrushEditModal({
                     className={`pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-[0_0_0_1px_rgba(15,23,42,0.45)] ${
                       tool === "eraser"
                         ? "border-white bg-white/25"
-                        : "border-amber-400 bg-amber-400/20"
+                        : "border-red-400 bg-red-400/20"
                     }`}
                   />
                 )}
@@ -663,7 +663,7 @@ export function BrushEditModal({
           </div>
 
           <div className="rounded-2xl border border-slate-200/80 bg-white/55 px-3.5 py-3 text-xs leading-5 text-slate-500">
-            <p>Only the painted area is offered for change.</p>
+            <p>Only the painted area is changed. Brush edits use your image as a reference, so they need 10 GB of free GPU memory.</p>
             <p className="mt-1">
               {hasMask
                 ? "Mask ready. The rest of the image is preserved."

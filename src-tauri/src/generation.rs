@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
+use image::{GrayImage, ImageFormat, Rgba, RgbaImage};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -31,6 +32,14 @@ const MAX_JOB_DURATION: Duration = Duration::from_secs(60 * 60);
 const POLL_INTERVAL: Duration = Duration::from_millis(350);
 const MAX_CONSECUTIVE_NETWORK_FAILURES: u32 = 5;
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+const BRUSH_HIGHLIGHT_RGB: [f32; 3] = [255.0, 30.0, 30.0];
+const BRUSH_HIGHLIGHT_ALPHA: f32 = 0.55;
+/// Dilate the user's stroke before sending it to sd-server so tight masks still
+/// include surrounding context and push the 16 px latent mask seam outside the
+/// final pixel-space blend zone.
+const BRUSH_ENGINE_DILATE_PX: f32 = 16.0;
+const BRUSH_COMPOSITE_INNER_PX: f32 = 6.0;
+const BRUSH_COMPOSITE_FEATHER_PX: f32 = 8.0;
 
 static SEED_COUNTER: AtomicU64 = AtomicU64::new(0);
 static IMAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -575,12 +584,18 @@ where
     let references =
         spawn_blocking_generation(move || load_references(&tags, max_references)).await??;
 
-    let init_image = match input.init_image_path.clone() {
-        Some(path) => {
-            let data = spawn_blocking_generation(move || load_edit_image(&path)).await??;
-            Some(data)
+    let brush_edit = match (input.init_image_path.clone(), input.mask_image.clone()) {
+        (Some(path), Some(mask)) => {
+            if references.len() + 1 > max_references {
+                return Err(GenerationError::TooManyReferences {
+                    max: max_references,
+                });
+            }
+            let prepared =
+                spawn_blocking_generation(move || prepare_brush_edit(&path, &mask)).await??;
+            Some(prepared)
         }
-        None => None,
+        _ => None,
     };
 
     let workspace_for_dir = workspace.clone();
@@ -628,7 +643,7 @@ where
             lora_dir,
             max_vram_bytes: vram_cap_bytes,
         };
-        let for_reference = !references.is_empty();
+        let for_reference = requires_reference_vram_guard(&references, brush_edit.as_ref());
         let required_free_vram = if for_reference {
             MINIMUM_LAUNCH_FREE_VRAM_BYTES
         } else {
@@ -662,11 +677,11 @@ where
         seed,
         &input,
         &references,
-        init_image.as_deref(),
+        brush_edit.as_ref(),
         &loras,
     );
     let log_marker = if external { None } else { sidecar.log_marker() };
-    let bytes = match run_image_job(&client, &request, &progress, active_job).await {
+    let raw_bytes = match run_image_job(&client, &request, &progress, active_job).await {
         Ok(bytes) => bytes,
         Err(error) => {
             let error = if external {
@@ -679,6 +694,11 @@ where
             };
             return Err(with_endpoint_context(error, external));
         }
+    };
+    let bytes = if let Some(brush) = brush_edit {
+        spawn_blocking_generation(move || composite_brush_edit(&raw_bytes, &brush)).await??
+    } else {
+        raw_bytes
     };
     let png = inspect_png(&bytes).ok_or(GenerationError::InvalidPng)?;
     let reference_paths = references
@@ -869,8 +889,109 @@ fn load_references(
     Ok(loaded)
 }
 
-fn load_edit_image(path_text: &str) -> Result<String, GenerationError> {
-    let path = Path::new(path_text);
+struct PreparedBrushEdit {
+    source_rgba: RgbaImage,
+    source_has_alpha: bool,
+    init_image_b64: String,
+    mask_image_b64: String,
+    annotated_ref_b64: String,
+    composite_alpha: Vec<f32>,
+}
+
+fn requires_reference_vram_guard(
+    references: &[LoadedReference],
+    brush_edit: Option<&PreparedBrushEdit>,
+) -> bool {
+    !references.is_empty() || brush_edit.is_some()
+}
+
+fn decode_image_data_url(raw: &str) -> Result<Vec<u8>, GenerationError> {
+    let trimmed = raw.trim();
+    let payload = trimmed
+        .split_once(',')
+        .map(|(_, data)| data)
+        .unwrap_or(trimmed);
+    STANDARD
+        .decode(payload.trim())
+        .map_err(|_| GenerationError::InvalidInput("The edit mask could not be decoded.".to_string()))
+}
+
+fn encode_png_rgba(image: &RgbaImage) -> Result<Vec<u8>, GenerationError> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut cursor, ImageFormat::Png)
+        .map_err(|_| GenerationError::InvalidInput("The edit image could not be encoded.".to_string()))?;
+    Ok(cursor.into_inner())
+}
+
+fn encode_png_gray(image: &GrayImage) -> Result<Vec<u8>, GenerationError> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut cursor, ImageFormat::Png)
+        .map_err(|_| GenerationError::InvalidInput("The edit mask could not be encoded.".to_string()))?;
+    Ok(cursor.into_inner())
+}
+
+/// Computes an approximate Euclidean distance (in pixels) from every pixel to
+/// the nearest painted pixel using a two-pass chamfer transform.
+fn distance_from_mask(mask: &[u8], width: usize, height: usize) -> Vec<f32> {
+    let inf = (width + height + 1) as f32;
+    let diag = std::f32::consts::SQRT_2;
+    let mut dist = vec![inf; width * height];
+    for i in 0..dist.len() {
+        if mask[i] > 0 {
+            dist[i] = 0.0;
+        }
+    }
+
+    for y in 0..height {
+        for x in 0..width {
+            let idx = y * width + x;
+            let mut best = dist[idx];
+            if x > 0 {
+                best = best.min(dist[idx - 1] + 1.0);
+            }
+            if y > 0 {
+                best = best.min(dist[idx - width] + 1.0);
+                if x > 0 {
+                    best = best.min(dist[idx - width - 1] + diag);
+                }
+                if x + 1 < width {
+                    best = best.min(dist[idx - width + 1] + diag);
+                }
+            }
+            dist[idx] = best;
+        }
+    }
+
+    for y in (0..height).rev() {
+        for x in (0..width).rev() {
+            let idx = y * width + x;
+            let mut best = dist[idx];
+            if x + 1 < width {
+                best = best.min(dist[idx + 1] + 1.0);
+            }
+            if y + 1 < height {
+                best = best.min(dist[idx + width] + 1.0);
+                if x + 1 < width {
+                    best = best.min(dist[idx + width + 1] + diag);
+                }
+                if x > 0 {
+                    best = best.min(dist[idx + width - 1] + diag);
+                }
+            }
+            dist[idx] = best;
+        }
+    }
+
+    dist
+}
+
+fn prepare_brush_edit(
+    init_image_path: &str,
+    mask_image: &str,
+) -> Result<PreparedBrushEdit, GenerationError> {
+    let path = Path::new(init_image_path);
     if !path.is_absolute() {
         return Err(GenerationError::InvalidInput(
             "The edit image path must be absolute.".to_string(),
@@ -878,24 +999,158 @@ fn load_edit_image(path_text: &str) -> Result<String, GenerationError> {
     }
 
     let metadata = fs::metadata(path).map_err(|_| {
-        GenerationError::InvalidInput(format!("The image to edit could not be found: {path_text}"))
+        GenerationError::InvalidInput(format!(
+            "The image to edit could not be found: {init_image_path}"
+        ))
     })?;
     if !metadata.is_file() || metadata.len() > MAX_REFERENCE_BYTES {
         return Err(GenerationError::InvalidInput(format!(
-            "The image to edit is not usable: {path_text}"
+            "The image to edit is not usable: {init_image_path}"
         )));
     }
 
-    let bytes = fs::read(path).map_err(|_| {
-        GenerationError::InvalidInput(format!("The image to edit could not be read: {path_text}"))
+    let source_bytes = fs::read(path).map_err(|_| {
+        GenerationError::InvalidInput(format!(
+            "The image to edit could not be read: {init_image_path}"
+        ))
     })?;
-    if !looks_like_image(&bytes) {
+    if !source_bytes.starts_with(&PNG_SIGNATURE) {
         return Err(GenerationError::InvalidInput(format!(
-            "The image to edit is not a supported image: {path_text}"
+            "Brush edit supports PNG source images: {init_image_path}"
         )));
     }
 
-    Ok(STANDARD.encode(bytes))
+    let source_rgba = image::load_from_memory_with_format(&source_bytes, ImageFormat::Png)
+        .map_err(|_| {
+            GenerationError::InvalidInput(format!(
+                "The image to edit could not be decoded: {init_image_path}"
+            ))
+        })?
+        .to_rgba8();
+    let (width, height) = source_rgba.dimensions();
+    let source_has_alpha = source_rgba.pixels().any(|pixel| pixel[3] < 255);
+
+    let mask_bytes = decode_image_data_url(mask_image)?;
+    let mask_rgba = image::load_from_memory_with_format(&mask_bytes, ImageFormat::Png)
+        .map_err(|_| {
+            GenerationError::InvalidInput("The edit mask must be a valid PNG image.".to_string())
+        })?
+        .to_luma8();
+    if mask_rgba.dimensions() != (width, height) {
+        return Err(GenerationError::InvalidInput(
+            "The edit mask dimensions do not match the source image.".to_string(),
+        ));
+    }
+
+    let binary_mask: Vec<u8> = mask_rgba
+        .as_raw()
+        .iter()
+        .map(|&value| if value > 127 { 255 } else { 0 })
+        .collect();
+    if !binary_mask.iter().any(|&value| value > 0) {
+        return Err(GenerationError::InvalidInput(
+            "Paint an area to edit before generating.".to_string(),
+        ));
+    }
+
+    let dist = distance_from_mask(&binary_mask, width as usize, height as usize);
+    let mut engine_mask = GrayImage::new(width, height);
+    let mut annotated_ref = source_rgba.clone();
+    let mut composite_alpha = Vec::with_capacity(dist.len());
+
+    for (idx, &distance) in dist.iter().enumerate() {
+        let x = (idx % width as usize) as u32;
+        let y = (idx / width as usize) as u32;
+        if distance <= BRUSH_ENGINE_DILATE_PX {
+            engine_mask.as_mut()[idx] = 255;
+            let src_px = source_rgba.get_pixel(x, y);
+            // Make the red annotation visible even when painting over transparent pixels.
+            let inv = 1.0 - BRUSH_HIGHLIGHT_ALPHA;
+            let r = (src_px[0] as f32 * inv + BRUSH_HIGHLIGHT_RGB[0] * BRUSH_HIGHLIGHT_ALPHA)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            let g = (src_px[1] as f32 * inv + BRUSH_HIGHLIGHT_RGB[1] * BRUSH_HIGHLIGHT_ALPHA)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            let b = (src_px[2] as f32 * inv + BRUSH_HIGHLIGHT_RGB[2] * BRUSH_HIGHLIGHT_ALPHA)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            annotated_ref.put_pixel(x, y, Rgba([r, g, b, 255]));
+        }
+
+        let alpha = if distance <= BRUSH_COMPOSITE_INNER_PX {
+            1.0
+        } else if distance >= BRUSH_COMPOSITE_INNER_PX + BRUSH_COMPOSITE_FEATHER_PX {
+            0.0
+        } else {
+            let t = 1.0 - (distance - BRUSH_COMPOSITE_INNER_PX) / BRUSH_COMPOSITE_FEATHER_PX;
+            // Smoothstep for seam-free blending.
+            t * t * (3.0 - 2.0 * t)
+        };
+        composite_alpha.push(alpha);
+    }
+
+    let engine_mask_png = encode_png_gray(&engine_mask)?;
+    let annotated_ref_png = encode_png_rgba(&annotated_ref)?;
+
+    Ok(PreparedBrushEdit {
+        source_rgba,
+        source_has_alpha,
+        init_image_b64: STANDARD.encode(source_bytes),
+        mask_image_b64: STANDARD.encode(engine_mask_png),
+        annotated_ref_b64: STANDARD.encode(annotated_ref_png),
+        composite_alpha,
+    })
+}
+
+fn composite_brush_edit(
+    generated_png: &[u8],
+    brush: &PreparedBrushEdit,
+) -> Result<Vec<u8>, GenerationError> {
+    let generated = image::load_from_memory_with_format(generated_png, ImageFormat::Png)
+        .map_err(|_| GenerationError::InvalidPng)?
+        .to_rgba8();
+    let (width, height) = brush.source_rgba.dimensions();
+    if generated.dimensions() != (width, height) {
+        return Ok(generated_png.to_vec());
+    }
+
+    let mut output = brush.source_rgba.clone();
+    for (idx, &alpha) in brush.composite_alpha.iter().enumerate() {
+        if alpha <= 0.0 {
+            continue;
+        }
+        let x = (idx % width as usize) as u32;
+        let y = (idx / width as usize) as u32;
+        let src = brush.source_rgba.get_pixel(x, y);
+        let gen = generated.get_pixel(x, y);
+        // sd-server can emit slight alpha noise (251..255) on opaque images;
+        // preserve solid opacity when the source image had no transparency.
+        let gen_a = if brush.source_has_alpha { gen[3] } else { 255 };
+        let blended = if alpha >= 1.0 {
+            Rgba([gen[0], gen[1], gen[2], gen_a])
+        } else {
+            let inv = 1.0 - alpha;
+            let mix = |a: u8, b: u8| (a as f32 * inv + b as f32 * alpha).round().clamp(0.0, 255.0) as u8;
+            Rgba([
+                mix(src[0], gen[0]),
+                mix(src[1], gen[1]),
+                mix(src[2], gen[2]),
+                mix(src[3], gen_a),
+            ])
+        };
+        output.put_pixel(x, y, blended);
+    }
+
+    encode_png_rgba(&output)
+}
+
+fn wrap_brush_edit_prompt(prompt: &str) -> String {
+    let cleaned = prompt.trim().trim_end_matches('.');
+    format!(
+        "Edit only the red-highlighted region: {cleaned}. Remove the red highlight and keep \
+         everything else in the image identical."
+    )
 }
 
 fn prepare_loras(
@@ -1045,16 +1300,36 @@ fn build_api_request(
     seed: i64,
     input: &GenerateImageInput,
     references: &[LoadedReference],
-    init_image: Option<&str>,
+    brush_edit: Option<&PreparedBrushEdit>,
     loras: &[SdLora],
 ) -> SdImageRequest {
-    let request_prompt = if input.is_rgba {
-        format!(
-            "This is an RGBA image with transparency. {prompt} The image has alpha channel and the \
-             background is transparent."
-        )
+    let edit_prompt = if brush_edit.is_some() {
+        wrap_brush_edit_prompt(prompt)
     } else {
         prompt.to_string()
+    };
+    let request_prompt = if input.is_rgba {
+        format!(
+            "This is an RGBA image with transparency. {edit_prompt} The image has alpha channel \
+             and the background is transparent."
+        )
+    } else {
+        edit_prompt
+    };
+
+    let mut ref_images: Vec<String> = references
+        .iter()
+        .map(|reference| reference.data.clone())
+        .collect();
+    let (init_image, mask_image, strength) = if let Some(brush) = brush_edit {
+        ref_images.insert(0, brush.annotated_ref_b64.clone());
+        (
+            Some(brush.init_image_b64.clone()),
+            Some(brush.mask_image_b64.clone()),
+            Some(1.0),
+        )
+    } else {
+        (None, None, None)
     };
 
     SdImageRequest {
@@ -1064,13 +1339,10 @@ fn build_api_request(
         height: input.height,
         seed,
         batch_count: 1,
-        ref_images: references
-            .iter()
-            .map(|reference| reference.data.clone())
-            .collect(),
-        init_image: init_image.map(str::to_string),
-        mask_image: input.mask_image.clone(),
-        strength: input.mask_image.as_ref().map(|_| 1.0),
+        ref_images,
+        init_image,
+        mask_image,
+        strength,
         sample_params: SdSampleParams {
             sample_method: sampling::SAMPLE_METHOD,
             sample_steps: sampling::TURBO_STEPS,
@@ -1807,8 +2079,26 @@ mod tests {
 
     #[test]
     fn mask_edits_and_loras_use_structured_request_fields() {
+        let temporary = tempdir().expect("temporary directory");
+        let source_path = temporary.path().join("source.png");
+        let mut source = RgbaImage::from_pixel(64, 64, Rgba([40, 80, 120, 255]));
+        source.put_pixel(32, 32, Rgba([10, 20, 30, 255]));
+        fs::write(&source_path, encode_png_rgba(&source).expect("encode source"))
+            .expect("write source");
+
+        let mut mask = GrayImage::new(64, 64);
+        mask.put_pixel(32, 32, image::Luma([255]));
+        let mask_uri = format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(encode_png_gray(&mask).expect("encode mask"))
+        );
+
+        let prepared =
+            prepare_brush_edit(source_path.to_str().expect("UTF-8 path"), &mask_uri)
+                .expect("prepare brush edit");
         let mut edit = generation_input();
-        edit.mask_image = Some("data:image/png;base64,AAAA".to_string());
+        edit.init_image_path = Some(source_path.to_string_lossy().into_owned());
+        edit.mask_image = Some(mask_uri);
         let loras = vec![SdLora {
             path: "pebble-3f8c21a0b5e647d9-storybook.safetensors".to_string(),
             multiplier: 0.65,
@@ -1816,24 +2106,169 @@ mod tests {
         }];
 
         let request = build_api_request(
-            "Make the sky purple",
+            "Make the sky purple.",
             9,
             &edit,
             &[],
-            Some("aW1hZ2U="),
+            Some(&prepared),
             &loras,
         );
         let value = serde_json::to_value(&request).expect("request JSON");
 
-        assert_eq!(value["init_image"], "aW1hZ2U=");
-        assert_eq!(value["mask_image"], "data:image/png;base64,AAAA");
+        assert_eq!(value["init_image"], prepared.init_image_b64);
+        assert_eq!(value["mask_image"], prepared.mask_image_b64);
+        assert_eq!(value["ref_images"].as_array().expect("ref array").len(), 1);
+        assert_eq!(value["ref_images"][0], prepared.annotated_ref_b64);
         assert_eq!(value["strength"], 1.0);
+        assert_eq!(
+            value["prompt"],
+            "Edit only the red-highlighted region: Make the sky purple. Remove the red highlight \
+             and keep everything else in the image identical."
+        );
         assert_eq!(
             value["lora"][0]["path"],
             "pebble-3f8c21a0b5e647d9-storybook.safetensors"
         );
         assert_eq!(value["lora"][0]["multiplier"], 0.65);
         assert_eq!(value["lora"][0]["is_high_noise"], false);
+        assert!(requires_reference_vram_guard(&[], Some(&prepared)));
+        assert!(!requires_reference_vram_guard(&[], None));
+    }
+
+    #[test]
+    fn brush_edit_prepares_dilated_mask_and_red_highlight_ref() {
+        let temporary = tempdir().expect("temporary directory");
+        let source_path = temporary.path().join("source.png");
+        let mut source = RgbaImage::from_pixel(64, 64, Rgba([100, 100, 100, 255]));
+        // Transparent pixel under the painted mask should still turn visibly red.
+        source.put_pixel(32, 32, Rgba([100, 100, 100, 0]));
+        fs::write(&source_path, encode_png_rgba(&source).expect("encode source"))
+            .expect("write source");
+
+        let mut mask = GrayImage::new(64, 64);
+        mask.put_pixel(32, 32, image::Luma([255]));
+        let mask_uri = format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(encode_png_gray(&mask).expect("encode mask"))
+        );
+
+        let prepared =
+            prepare_brush_edit(source_path.to_str().expect("UTF-8 path"), &mask_uri)
+                .expect("prepare brush edit");
+        assert!(prepared.source_has_alpha);
+
+        let engine_mask = image::load_from_memory_with_format(
+            &STANDARD.decode(&prepared.mask_image_b64).expect("decode mask"),
+            ImageFormat::Png,
+        )
+        .expect("load engine mask")
+        .to_luma8();
+        assert_eq!(engine_mask.get_pixel(32, 32)[0], 255);
+        assert_eq!(engine_mask.get_pixel(48, 32)[0], 255); // exactly 16 px away
+        assert_eq!(engine_mask.get_pixel(49, 32)[0], 0); // beyond 16 px dilation
+
+        let ref_img = image::load_from_memory_with_format(
+            &STANDARD
+                .decode(&prepared.annotated_ref_b64)
+                .expect("decode annotated ref"),
+            ImageFormat::Png,
+        )
+        .expect("load annotated ref")
+        .to_rgba8();
+        let painted = ref_img.get_pixel(32, 32);
+        assert!(painted[0] > painted[1] + 80);
+        assert_eq!(painted[3], 255);
+        let untouched = ref_img.get_pixel(0, 0);
+        assert_eq!(*untouched, Rgba([100, 100, 100, 255]));
+
+        // Composite alpha is 1.0 inside 6 px, blends in 6..14 px, and is 0.0 beyond 14 px.
+        assert_eq!(prepared.composite_alpha[32 * 64 + 32], 1.0);
+        assert_eq!(prepared.composite_alpha[32 * 64 + 38], 1.0);
+        let mid = prepared.composite_alpha[32 * 64 + 42];
+        assert!(mid > 0.0 && mid < 1.0);
+        assert_eq!(prepared.composite_alpha[32 * 64 + 46], 0.0);
+    }
+
+    #[test]
+    fn brush_edit_rejects_blank_or_mismatched_masks() {
+        let temporary = tempdir().expect("temporary directory");
+        let source_path = temporary.path().join("source.png");
+        let source = RgbaImage::from_pixel(32, 32, Rgba([20, 40, 60, 255]));
+        fs::write(&source_path, encode_png_rgba(&source).expect("encode source"))
+            .expect("write source");
+        let source_text = source_path.to_str().expect("UTF-8 path");
+
+        let blank_mask = GrayImage::new(32, 32);
+        let blank_uri = format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(encode_png_gray(&blank_mask).expect("encode blank"))
+        );
+        let err = prepare_brush_edit(source_text, &blank_uri)
+            .err()
+            .expect("blank mask must fail");
+        assert!(matches!(err, GenerationError::InvalidInput(_)));
+
+        let mut wrong_size = GrayImage::new(16, 16);
+        wrong_size.put_pixel(8, 8, image::Luma([255]));
+        let wrong_uri = format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(encode_png_gray(&wrong_size).expect("encode wrong size"))
+        );
+        let err = prepare_brush_edit(source_text, &wrong_uri)
+            .err()
+            .expect("mismatched mask must fail");
+        assert!(matches!(err, GenerationError::InvalidInput(_)));
+    }
+
+    #[test]
+    fn brush_edit_composite_preserves_unmasked_pixels_and_clamps_opaque_alpha() {
+        let temporary = tempdir().expect("temporary directory");
+        let source_path = temporary.path().join("opaque.png");
+        let source = RgbaImage::from_pixel(64, 64, Rgba([30, 60, 90, 255]));
+        fs::write(&source_path, encode_png_rgba(&source).expect("encode source"))
+            .expect("write source");
+
+        let mut mask = GrayImage::new(64, 64);
+        mask.put_pixel(32, 32, image::Luma([255]));
+        let mask_uri = format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(encode_png_gray(&mask).expect("encode mask"))
+        );
+        let prepared =
+            prepare_brush_edit(source_path.to_str().expect("UTF-8 path"), &mask_uri)
+                .expect("prepare brush edit");
+
+        // Simulate sd-server returning an edited image with slight alpha noise (251).
+        let generated = RgbaImage::from_pixel(64, 64, Rgba([220, 180, 140, 251]));
+        let generated_png = encode_png_rgba(&generated).expect("encode generated");
+
+        let composited_bytes =
+            composite_brush_edit(&generated_png, &prepared).expect("composite");
+        let info = inspect_png(&composited_bytes).expect("inspect composited");
+        assert!(!info.has_alpha, "opaque source must remain opaque after composite");
+
+        let composited = image::load_from_memory_with_format(&composited_bytes, ImageFormat::Png)
+            .expect("load composited")
+            .to_rgba8();
+        assert_eq!(*composited.get_pixel(32, 32), Rgba([220, 180, 140, 255]));
+        assert_eq!(*composited.get_pixel(0, 0), Rgba([30, 60, 90, 255]));
+        let feather_px = composited.get_pixel(42, 32);
+        assert!(feather_px[0] > 30 && feather_px[0] < 220);
+        assert_eq!(feather_px[3], 255);
+    }
+
+    #[test]
+    fn brush_edit_prompt_wraps_cleanly_for_opaque_and_rgba() {
+        assert_eq!(
+            wrap_brush_edit_prompt("remove horns"),
+            "Edit only the red-highlighted region: remove horns. Remove the red highlight and \
+             keep everything else in the image identical."
+        );
+        assert_eq!(
+            wrap_brush_edit_prompt("  Remove horns.  "),
+            "Edit only the red-highlighted region: Remove horns. Remove the red highlight and \
+             keep everything else in the image identical."
+        );
     }
 
     #[test]
