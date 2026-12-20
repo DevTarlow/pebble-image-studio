@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -20,6 +21,13 @@ type HistorySnapshot = { overlay: ImageData; mask: ImageData };
 const MAX_UNDO_STEPS = 15;
 const MIN_BRUSH_SIZE = 8;
 const MAX_BRUSH_SIZE = 200;
+const MASK_PREVIEW_COLOR = "#f59e0b";
+
+function getCanvas2D(
+  canvas: HTMLCanvasElement | null,
+): CanvasRenderingContext2D | null {
+  return canvas?.getContext("2d", { willReadFrequently: true }) ?? null;
+}
 
 function paintSegment(
   context: CanvasRenderingContext2D,
@@ -52,7 +60,7 @@ function maskHasPaintedPixels(canvas: HTMLCanvasElement | null): boolean {
   if (canvas === null || canvas.width === 0 || canvas.height === 0) {
     return false;
   }
-  const context = canvas.getContext("2d");
+  const context = getCanvas2D(canvas);
   if (context === null) {
     return false;
   }
@@ -92,7 +100,7 @@ export function BrushEditModal({
   const [cursor, setCursor] = useState<{
     x: number;
     y: number;
-    diameter: number;
+    scale: number;
   } | null>(null);
   const image = useRef<HTMLImageElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
@@ -131,19 +139,25 @@ export function BrushEditModal({
     const width = element.naturalWidth;
     const height = element.naturalHeight;
     const nextKey = `${source.id}:${source.filename}:${width}x${height}`;
-    if (preparedKey.current === nextKey) {
+    if (
+      preparedKey.current === nextKey &&
+      top.width === width &&
+      top.height === height &&
+      mask.current !== null
+    ) {
       return;
     }
     preparedKey.current = nextKey;
 
     top.width = width;
     top.height = height;
-    top.getContext("2d")?.clearRect(0, 0, width, height);
+    const topContext = getCanvas2D(top);
+    topContext?.clearRect(0, 0, width, height);
 
     const nextMask = mask.current ?? document.createElement("canvas");
     nextMask.width = width;
     nextMask.height = height;
-    const maskContext = nextMask.getContext("2d");
+    const maskContext = getCanvas2D(nextMask);
     if (maskContext !== null) {
       maskContext.globalCompositeOperation = "source-over";
       maskContext.fillStyle = "#000000";
@@ -156,14 +170,14 @@ export function BrushEditModal({
     setHasMask(false);
     setCanUndo(false);
     setCanvasFailure(
-      maskContext === null || top.getContext("2d") === null
+      maskContext === null || topContext === null
         ? "This device couldn't create the painting canvas."
         : null,
     );
     setReady(true);
   }, [source.id, source.filename]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = image.current;
     if (element?.complete && element.naturalWidth > 0) {
       prepareCanvas();
@@ -180,8 +194,8 @@ export function BrushEditModal({
     }
     const top = overlay.current;
     const maskCanvas = mask.current;
-    top?.getContext("2d")?.putImageData(previous.overlay, 0, 0);
-    maskCanvas?.getContext("2d")?.putImageData(previous.mask, 0, 0);
+    getCanvas2D(top)?.putImageData(previous.overlay, 0, 0);
+    getCanvas2D(maskCanvas)?.putImageData(previous.mask, 0, 0);
     setCanUndo(history.current.length > 0);
     setHasMask(maskHasPaintedPixels(maskCanvas));
   }, [generating]);
@@ -265,8 +279,8 @@ export function BrushEditModal({
   function pushSnapshot() {
     const top = overlay.current;
     const maskCanvas = mask.current;
-    const topContext = top?.getContext("2d") ?? null;
-    const maskContext = maskCanvas?.getContext("2d") ?? null;
+    const topContext = getCanvas2D(top);
+    const maskContext = getCanvas2D(maskCanvas);
     if (
       top === null ||
       maskCanvas === null ||
@@ -301,19 +315,16 @@ export function BrushEditModal({
       setCursor(null);
       return;
     }
-    const scale = bounds.width / element.width;
     setCursor({
       x: event.clientX - bounds.left,
       y: event.clientY - bounds.top,
-      diameter: Math.max(4, brushSize * scale),
+      scale: bounds.width / element.width,
     });
   }
 
   function draw(from: Point, to: Point) {
-    const top = overlay.current;
-    const maskCanvas = mask.current;
-    const topContext = top?.getContext("2d") ?? null;
-    const maskContext = maskCanvas?.getContext("2d") ?? null;
+    const topContext = getCanvas2D(overlay.current);
+    const maskContext = getCanvas2D(mask.current);
     if (topContext === null || maskContext === null) {
       return;
     }
@@ -336,12 +347,14 @@ export function BrushEditModal({
         "source-over",
       );
     } else {
+      // Paint opaque amber on the canvas and apply uniform translucency via
+      // CSS opacity so overlapping strokes never stack into blotches.
       paintSegment(
         topContext,
         from,
         to,
         brushSize,
-        "rgba(245, 158, 11, 0.62)",
+        MASK_PREVIEW_COLOR,
         "source-over",
       );
       paintSegment(
@@ -398,17 +411,17 @@ export function BrushEditModal({
   }
 
   function clearMask() {
-    if (drawing.current || generating) {
+    if (drawing.current || generating || !hasMask) {
       return;
     }
     pushSnapshot();
     const top = overlay.current;
     if (top !== null) {
-      top.getContext("2d")?.clearRect(0, 0, top.width, top.height);
+      getCanvas2D(top)?.clearRect(0, 0, top.width, top.height);
     }
     const maskCanvas = mask.current;
     if (maskCanvas !== null) {
-      const context = maskCanvas.getContext("2d");
+      const context = getCanvas2D(maskCanvas);
       if (context !== null) {
         context.globalCompositeOperation = "source-over";
         context.fillStyle = "#000000";
@@ -429,6 +442,9 @@ export function BrushEditModal({
     }
     return true;
   }
+
+  const cursorDiameter =
+    cursor !== null ? Math.max(4, brushSize * cursor.scale) : 0;
 
   return (
     <Modal
@@ -477,7 +493,7 @@ export function BrushEditModal({
             >
               <button
                 type="button"
-                disabled={generating || !ready}
+                disabled={generating}
                 aria-pressed={tool === "brush"}
                 title="Brush (B)"
                 onClick={() => setTool("brush")}
@@ -491,7 +507,7 @@ export function BrushEditModal({
               </button>
               <button
                 type="button"
-                disabled={generating || !ready}
+                disabled={generating}
                 aria-pressed={tool === "eraser"}
                 title="Eraser (E)"
                 onClick={() => setTool("eraser")}
@@ -516,7 +532,7 @@ export function BrushEditModal({
                 max={MAX_BRUSH_SIZE}
                 step={2}
                 value={brushSize}
-                disabled={generating || !ready}
+                disabled={generating}
                 onChange={(event) => setBrushSize(Number(event.target.value))}
                 className="w-24 accent-amber-700"
               />
@@ -551,58 +567,70 @@ export function BrushEditModal({
                 The source PNG is missing from the workspace folder.
               </div>
             ) : (
-              <div
-                className={`${
-                  source.isRgba ? "checkerboard" : "bg-slate-200/70"
-                } relative inline-block max-w-full overflow-hidden rounded-2xl border border-white/80 shadow-[0_18px_45px_-24px_rgba(45,34,20,0.55)]`}
-              >
-                <img
-                  ref={image}
-                  src={convertFileSrc(sourcePath)}
-                  alt={source.prompt}
-                  width={source.width}
-                  height={source.height}
-                  draggable={false}
-                  onLoad={prepareCanvas}
-                  onError={() => setImageFailed(true)}
-                  className="block h-auto max-h-[56vh] w-auto max-w-full select-none"
-                />
-                {ready && !imageFailed && (
-                  <>
-                    <canvas
-                      ref={overlay}
-                      onPointerDown={onPointerDown}
-                      onPointerMove={onPointerMove}
-                      onPointerUp={finishStroke}
-                      onPointerCancel={finishStroke}
-                      onLostPointerCapture={finishStroke}
-                      onPointerLeave={() => {
-                        if (!drawing.current) {
-                          setCursor(null);
-                        }
-                      }}
-                      aria-label="Mask painting canvas"
-                      className={`absolute inset-0 h-full w-full touch-none ${
-                        generating ? "cursor-wait" : "cursor-none"
-                      }`}
-                    />
-                    {cursor !== null && !generating && (
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          width: `${cursor.diameter}px`,
-                          height: `${cursor.diameter}px`,
-                          left: `${cursor.x}px`,
-                          top: `${cursor.y}px`,
-                        }}
-                        className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-[0_0_0_1px_rgba(15,23,42,0.4)] ${
-                          tool === "eraser"
-                            ? "border-white bg-white/20"
-                            : "border-amber-400 bg-amber-400/20"
-                        }`}
-                      />
-                    )}
-                  </>
+              <div className="relative inline-block max-w-full">
+                <div
+                  className={`${
+                    source.isRgba ? "checkerboard" : "bg-slate-200/70"
+                  } relative overflow-hidden rounded-2xl border border-white/80 shadow-[0_18px_45px_-24px_rgba(45,34,20,0.55)]`}
+                >
+                  <img
+                    ref={image}
+                    src={convertFileSrc(sourcePath)}
+                    alt={source.prompt}
+                    width={source.width}
+                    height={source.height}
+                    draggable={false}
+                    onLoad={prepareCanvas}
+                    onError={() => setImageFailed(true)}
+                    className="block h-auto max-h-[56vh] w-auto max-w-full select-none"
+                  />
+                  {/* Keep the overlay canvas mounted so prepareCanvas can
+                      size it immediately when the image loads. */}
+                  <canvas
+                    ref={overlay}
+                    onPointerDown={onPointerDown}
+                    onPointerMove={onPointerMove}
+                    onPointerUp={finishStroke}
+                    onPointerCancel={finishStroke}
+                    onLostPointerCapture={finishStroke}
+                    onPointerLeave={() => {
+                      if (!drawing.current) {
+                        setCursor(null);
+                      }
+                    }}
+                    aria-label="Mask painting canvas"
+                    className={`absolute inset-0 h-full w-full touch-none ${
+                      !ready
+                        ? "pointer-events-none opacity-0"
+                        : generating
+                          ? "cursor-wait opacity-55"
+                          : "cursor-none opacity-55"
+                    }`}
+                  />
+                  {!ready && (
+                    <div
+                      role="status"
+                      className="absolute inset-0 flex items-center justify-center bg-slate-100/70 text-xs font-medium text-slate-600"
+                    >
+                      Loading image…
+                    </div>
+                  )}
+                </div>
+                {cursor !== null && ready && !generating && (
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: `${cursorDiameter}px`,
+                      height: `${cursorDiameter}px`,
+                      left: `${cursor.x}px`,
+                      top: `${cursor.y}px`,
+                    }}
+                    className={`pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-[0_0_0_1px_rgba(15,23,42,0.45)] ${
+                      tool === "eraser"
+                        ? "border-white bg-white/25"
+                        : "border-amber-400 bg-amber-400/20"
+                    }`}
+                  />
                 )}
               </div>
             )}
@@ -677,11 +705,11 @@ export function BrushEditModal({
             </button>
             {!generating && !canGenerate && (
               <p className="mt-1 text-center text-xs leading-4 text-slate-400">
-                {!hasMask
-                  ? "Paint an area first."
-                  : instruction.trim().length === 0
-                    ? "Add an edit instruction."
-                    : "The canvas is still loading."}
+                {!ready
+                  ? "The canvas is still loading."
+                  : !hasMask
+                    ? "Paint an area first."
+                    : "Add an edit instruction."}
               </p>
             )}
           </div>
