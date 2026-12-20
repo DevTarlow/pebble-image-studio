@@ -316,7 +316,7 @@ export function PromptBar({
     return (
       <>
         {dragActive && (
-          <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-canvas/70 p-6 backdrop-blur-sm">
+          <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-canvas/85 p-6">
             <div className="rounded-[28px] border border-dashed border-amber-500 bg-amber-50/95 px-8 py-6 text-sm font-medium text-amber-950 shadow-lg">
               Drop image to add as reference
             </div>
@@ -329,7 +329,7 @@ export function PromptBar({
           aria-controls="prompt-bar-panel"
           aria-label="Open prompt bar"
           title="Write a prompt"
-          className="fixed bottom-4 left-4 z-20 flex size-12 items-center justify-center rounded-full border border-slate-300/80 bg-white/90 text-slate-700 shadow-[0_10px_30px_-12px_rgba(62,51,38,0.5)] backdrop-blur transition-colors hover:border-amber-500 hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 sm:bottom-5 sm:left-6"
+          className="fixed bottom-4 left-4 z-20 flex size-12 items-center justify-center rounded-full border border-slate-300/80 bg-white/95 text-slate-700 shadow-[0_10px_30px_-12px_rgba(62,51,38,0.5)] transition-colors hover:border-amber-500 hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 sm:bottom-5 sm:left-6"
         >
           <svg
             viewBox="0 0 24 24"
@@ -359,7 +359,7 @@ export function PromptBar({
       <div className="mx-auto w-full max-w-6xl">
         <div
           id="prompt-bar-panel"
-          className={`relative rounded-[28px] border bg-raised/95 p-3 shadow-[0_18px_50px_-28px_rgba(74,58,38,0.55)] backdrop-blur sm:p-4 ${
+          className={`relative rounded-[28px] border bg-raised p-3 shadow-[0_18px_50px_-28px_rgba(74,58,38,0.55)] sm:p-4 ${
             dragActive
               ? "border-amber-500 ring-2 ring-amber-400/40"
               : "border-white/80"
@@ -440,7 +440,7 @@ export function PromptBar({
                     onPromptChange("");
                     promptInput.current?.focus();
                   }}
-                  className="absolute right-2.5 top-2.5 rounded-full bg-white/90 px-2 py-0.5 text-xs font-medium text-slate-500 shadow-xs backdrop-blur-sm opacity-0 transition-opacity hover:text-slate-900 focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-amber-600 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+                  className="absolute right-2.5 top-2.5 rounded-full bg-white/95 px-2 py-0.5 text-xs font-medium text-slate-500 shadow-xs opacity-0 transition-opacity hover:text-slate-900 focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-amber-600 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
                 >
                   Clear
                 </button>

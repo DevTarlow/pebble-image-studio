@@ -24,10 +24,15 @@ const GIB_BYTES: u64 = 1024 * 1024 * 1024;
 /// Covers the engine's CUDA context, libraries and compute workspaces so a
 /// launch budget never consumes the last free bytes on the device.
 const LAUNCH_VRAM_RESERVE_BYTES: u64 = 2 * GIB_BYTES;
-/// The Q4 Turbo pack needs more than the model weights: runtime buffers and
-/// the diffusion workspace also live in VRAM. Below this free amount, loading
-/// only ends in an OOM, so refuse before starting the engine.
-const MINIMUM_LAUNCH_FREE_VRAM_BYTES: u64 = 10 * GIB_BYTES;
+/// Minimum free VRAM required before starting the engine for a single-reference
+/// edit. One 1024×1024 reference peaks near 11 GB total on a 12 GB card.
+pub const MINIMUM_LAUNCH_FREE_VRAM_BYTES: u64 = 10 * GIB_BYTES;
+/// Minimum free VRAM required before starting the engine for non-reference jobs
+/// (text-to-image, transparent PNG, and brush/mask edits). Measured at
+/// `--max-vram 6.5` (8.5 GiB free minus the 2 GiB reserve) on the baseline
+/// RTX 3060 12 GB with zero warnings: mask edits peaked at 7.21 GB total and
+/// text-to-image peaked at 7.87–7.96 GB total.
+pub const MINIMUM_NON_REF_FREE_VRAM_BYTES: u64 = 8 * GIB_BYTES + 512 * 1024 * 1024;
 /// Developer-only escape hatch used by `pebble-bench` when characterizing the
 /// lowest safe budget. The studio never sets this.
 const ALLOW_LOW_VRAM_ENV: &str = "PEBBLE_ALLOW_LOW_VRAM";
@@ -56,8 +61,12 @@ pub enum SidecarError {
     StartCancelled,
     #[error("We couldn't reserve a local port for the image engine.")]
     NoPort,
-    #[error("There isn't enough free GPU memory to load the image model safely.")]
-    InsufficientVram,
+    #[error("There isn't enough free GPU memory to load the image model safely ({free} free; need at least {required}).", free = format_gb(*free_bytes), required = format_gb(*required_bytes))]
+    InsufficientVram {
+        free_bytes: u64,
+        required_bytes: u64,
+        for_reference: bool,
+    },
 }
 
 impl From<SidecarError> for CommandError {
@@ -125,14 +134,27 @@ impl From<SidecarError> for CommandError {
                 "enginePortUnavailable",
                 Some("Close the app using that local port or try again.".to_string()),
             ),
-            SidecarError::InsufficientVram => (
-                "engineInsufficientVram",
-                Some(
-                    "Close other GPU-heavy applications, then try again. At least 10 GB of VRAM \
-                     must be free before Pebble can load the model with desktop headroom."
-                        .to_string(),
-                ),
-            ),
+            SidecarError::InsufficientVram {
+                free_bytes,
+                required_bytes,
+                for_reference,
+            } => {
+                let shortfall = required_bytes.saturating_sub(*free_bytes);
+                let hint = if *for_reference {
+                    format!(
+                        "Free about {} more GPU memory, or remove the reference image \
+                         (text-to-image and brush edits need 8.5 GB free).",
+                        format_gb(shortfall)
+                    )
+                } else {
+                    format!(
+                        "Close other GPU-heavy apps to free about {} more, then try again. \
+                         Pebble holds back 2 GB so your desktop stays responsive.",
+                        format_gb(shortfall)
+                    )
+                };
+                ("engineInsufficientVram", Some(hint))
+            }
         };
 
         CommandError::new(code, error.to_string(), hint)
@@ -271,12 +293,15 @@ impl SidecarManager {
     }
 
     pub async fn ensure_running(&self, config: EngineLaunchConfig) -> Result<String, SidecarError> {
-        self.ensure_running_cancellable(config, None).await
+        self.ensure_running_for_job(config, MINIMUM_LAUNCH_FREE_VRAM_BYTES, false, None)
+            .await
     }
 
-    pub async fn ensure_running_cancellable(
+    pub async fn ensure_running_for_job(
         &self,
         config: EngineLaunchConfig,
+        required_free_vram_bytes: u64,
+        for_reference: bool,
         cancel_requested: Option<&AtomicBool>,
     ) -> Result<String, SidecarError> {
         let _lifecycle = self.inner.lifecycle.lock().await;
@@ -310,8 +335,21 @@ impl SidecarManager {
                 .ok()
                 .flatten();
             let enforce_guard = std::env::var_os(ALLOW_LOW_VRAM_ENV).is_none();
-            launch_vram_budget(config.max_vram_bytes, free_vram, enforce_guard)
-                .ok_or(SidecarError::InsufficientVram)?
+            match launch_vram_budget(
+                config.max_vram_bytes,
+                free_vram,
+                required_free_vram_bytes,
+                enforce_guard,
+            ) {
+                Some(budget) => budget,
+                None => {
+                    return Err(SidecarError::InsufficientVram {
+                        free_bytes: free_vram.unwrap_or(0),
+                        required_bytes: required_free_vram_bytes,
+                        for_reference,
+                    });
+                }
+            }
         };
         let (child, base_url) = self.spawn_engine(&config, vram_budget_bytes)?;
         {
@@ -720,15 +758,26 @@ fn format_vram_gib(bytes: u64) -> String {
     }
 }
 
+fn format_gb(bytes: u64) -> String {
+    let gib = bytes as f64 / GIB;
+    let rounded = (gib * 10.0).round() / 10.0;
+    if (rounded - rounded.round()).abs() < 0.0001 {
+        format!("{rounded:.0} GB")
+    } else {
+        format!("{rounded:.1} GB")
+    }
+}
+
 fn launch_vram_budget(
     configured_cap_bytes: u64,
     free_vram_bytes: Option<u64>,
+    required_free_vram_bytes: u64,
     enforce_guard: bool,
 ) -> Option<u64> {
     let Some(free_vram) = free_vram_bytes else {
         return Some(configured_cap_bytes);
     };
-    if enforce_guard && free_vram < MINIMUM_LAUNCH_FREE_VRAM_BYTES {
+    if enforce_guard && free_vram < required_free_vram_bytes {
         return None;
     }
     let available = free_vram.saturating_sub(LAUNCH_VRAM_RESERVE_BYTES);
@@ -833,17 +882,32 @@ mod tests {
 
         // A contended 12 GB card: 10 GiB free minus the 2 GiB reserve.
         assert_eq!(
-            launch_vram_budget(configured, Some(10 * GIB_BYTES), true),
+            launch_vram_budget(
+                configured,
+                Some(10 * GIB_BYTES),
+                MINIMUM_LAUNCH_FREE_VRAM_BYTES,
+                true
+            ),
             Some(8 * GIB_BYTES)
         );
         // An idle 16 GB+ card keeps the profile cap.
         assert_eq!(
-            launch_vram_budget(configured, Some(14 * GIB_BYTES), true),
+            launch_vram_budget(
+                configured,
+                Some(14 * GIB_BYTES),
+                MINIMUM_LAUNCH_FREE_VRAM_BYTES,
+                true
+            ),
             Some(configured)
         );
         // A lower manual/profile cap is never widened.
         assert_eq!(
-            launch_vram_budget(4_831_838_208, Some(14 * GIB_BYTES), true),
+            launch_vram_budget(
+                4_831_838_208,
+                Some(14 * GIB_BYTES),
+                MINIMUM_LAUNCH_FREE_VRAM_BYTES,
+                true
+            ),
             Some(4_831_838_208)
         );
     }
@@ -852,25 +916,104 @@ mod tests {
     fn launch_refuses_when_free_vram_cannot_cover_the_model_and_reserve() {
         let configured = 10 * GIB_BYTES;
 
-        assert_eq!(launch_vram_budget(configured, Some(0), true), None);
-        assert_eq!(launch_vram_budget(configured, Some(GIB_BYTES), true), None);
         assert_eq!(
-            launch_vram_budget(configured, Some(MINIMUM_LAUNCH_FREE_VRAM_BYTES - 1), true),
+            launch_vram_budget(configured, Some(0), MINIMUM_LAUNCH_FREE_VRAM_BYTES, true),
             None
         );
         assert_eq!(
-            launch_vram_budget(configured, Some(MINIMUM_LAUNCH_FREE_VRAM_BYTES), true),
+            launch_vram_budget(
+                configured,
+                Some(GIB_BYTES),
+                MINIMUM_LAUNCH_FREE_VRAM_BYTES,
+                true
+            ),
+            None
+        );
+        assert_eq!(
+            launch_vram_budget(
+                configured,
+                Some(MINIMUM_LAUNCH_FREE_VRAM_BYTES - 1),
+                MINIMUM_LAUNCH_FREE_VRAM_BYTES,
+                true
+            ),
+            None
+        );
+        assert_eq!(
+            launch_vram_budget(
+                configured,
+                Some(MINIMUM_LAUNCH_FREE_VRAM_BYTES),
+                MINIMUM_LAUNCH_FREE_VRAM_BYTES,
+                true
+            ),
             Some(8 * GIB_BYTES)
         );
-        assert_eq!(launch_vram_budget(configured, None, true), Some(configured));
+        // Non-reference jobs (text-to-image, transparent, mask edit) use the
+        // measured 8.5 GiB floor while reference edits keep 10 GiB.
+        assert_eq!(
+            launch_vram_budget(
+                configured,
+                Some(MINIMUM_NON_REF_FREE_VRAM_BYTES),
+                MINIMUM_NON_REF_FREE_VRAM_BYTES,
+                true
+            ),
+            Some(6 * GIB_BYTES + 512 * 1024 * 1024)
+        );
+        assert_eq!(
+            launch_vram_budget(
+                configured,
+                Some(MINIMUM_NON_REF_FREE_VRAM_BYTES - 1),
+                MINIMUM_NON_REF_FREE_VRAM_BYTES,
+                true
+            ),
+            None
+        );
+        assert_eq!(
+            launch_vram_budget(
+                configured,
+                Some(MINIMUM_NON_REF_FREE_VRAM_BYTES),
+                MINIMUM_LAUNCH_FREE_VRAM_BYTES,
+                true
+            ),
+            None
+        );
+        assert_eq!(
+            launch_vram_budget(configured, None, MINIMUM_LAUNCH_FREE_VRAM_BYTES, true),
+            Some(configured)
+        );
+    }
+
+    #[test]
+    fn insufficient_vram_error_reports_live_free_and_required_memory() {
+        let non_ref = CommandError::from(SidecarError::InsufficientVram {
+            free_bytes: 8 * GIB_BYTES + 200 * 1024 * 1024,
+            required_bytes: MINIMUM_NON_REF_FREE_VRAM_BYTES,
+            for_reference: false,
+        });
+        assert!(non_ref.message.contains("8.2 GB free"));
+        assert!(non_ref.message.contains("8.5 GB"));
+        assert!(non_ref.hint.expect("hint").contains("0.3 GB"));
+
+        let reference = CommandError::from(SidecarError::InsufficientVram {
+            free_bytes: 9 * GIB_BYTES + 307 * 1024 * 1024,
+            required_bytes: MINIMUM_LAUNCH_FREE_VRAM_BYTES,
+            for_reference: true,
+        });
+        assert!(reference.message.contains("9.3 GB free"));
+        assert!(reference.message.contains("10 GB"));
+        assert!(reference.hint.expect("hint").contains("remove the reference"));
     }
 
     #[test]
     fn developer_override_allows_characterizing_a_lower_vram_budget() {
         let configured = 10 * GIB_BYTES;
         assert_eq!(
-            launch_vram_budget(configured, Some(9 * GIB_BYTES), false),
-            Some(7 * GIB_BYTES)
+            launch_vram_budget(
+                configured,
+                Some(7 * GIB_BYTES),
+                MINIMUM_LAUNCH_FREE_VRAM_BYTES,
+                false
+            ),
+            Some(5 * GIB_BYTES)
         );
     }
 

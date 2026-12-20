@@ -17,7 +17,10 @@ use crate::error::CommandError;
 use crate::hardware;
 use crate::models::{engine_model_files, ModelsError};
 use crate::sampling;
-use crate::sidecar::{EngineLaunchConfig, SidecarError, SidecarManager, StartupFailure};
+use crate::sidecar::{
+    EngineLaunchConfig, SidecarError, SidecarManager, StartupFailure,
+    MINIMUM_LAUNCH_FREE_VRAM_BYTES, MINIMUM_NON_REF_FREE_VRAM_BYTES,
+};
 use crate::workspace::{
     Generation, GenerationMode, NewGeneration, WorkspaceError, WorkspaceManager,
 };
@@ -625,8 +628,19 @@ where
             lora_dir,
             max_vram_bytes: vram_cap_bytes,
         };
+        let for_reference = !references.is_empty();
+        let required_free_vram = if for_reference {
+            MINIMUM_LAUNCH_FREE_VRAM_BYTES
+        } else {
+            MINIMUM_NON_REF_FREE_VRAM_BYTES
+        };
         let base_url = sidecar
-            .ensure_running_cancellable(launch_config, Some(&active_job.cancel_requested))
+            .ensure_running_for_job(
+                launch_config,
+                required_free_vram,
+                for_reference,
+                Some(&active_job.cancel_requested),
+            )
             .await
             .map_err(|error| {
                 if matches!(error, SidecarError::StartCancelled) {

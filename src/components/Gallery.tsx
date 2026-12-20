@@ -26,7 +26,7 @@ const MASONRY_ROW = 1;
 const GALLERY_PAGE_SIZE = 36; // 6 x 6 images per page
 
 const CARD_ACTION_BUTTON =
-  "pointer-events-auto flex items-center justify-center rounded-full bg-white/90 text-slate-800 shadow-sm backdrop-blur transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50";
+  "pointer-events-auto flex items-center justify-center rounded-full bg-white/95 text-slate-800 shadow-sm transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50";
 
 type GallerySize = "small" | "medium" | "large";
 type GallerySort = "newest" | "oldest";
@@ -273,7 +273,7 @@ function GalleryCard({
         </label>
 
         {binName !== null && (
-          <span className="pointer-events-none absolute right-2 top-2 z-10 inline-flex max-w-[65%] items-center gap-1 rounded-full bg-white/90 py-1 pl-2 pr-2.5 text-[11px] font-medium text-slate-700 shadow-sm backdrop-blur transition-opacity duration-200 group-hover:opacity-0 group-focus-within:opacity-0">
+          <span className="pointer-events-none absolute right-2 top-2 z-10 inline-flex max-w-[65%] items-center gap-1 rounded-full bg-white/95 py-1 pl-2 pr-2.5 text-[11px] font-medium text-slate-700 shadow-sm transition-opacity duration-200 group-hover:opacity-0 group-focus-within:opacity-0">
             <svg
               viewBox="0 0 24 24"
               fill="none"

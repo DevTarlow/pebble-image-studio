@@ -665,7 +665,7 @@ export function SettingsModal({
       width="max-w-2xl"
     >
       <div
-        className="sticky top-0 z-10 flex items-center gap-1 border-b border-slate-200/70 bg-surface/95 px-5 backdrop-blur sm:px-6"
+        className="sticky top-0 z-10 flex items-center gap-1 border-b border-slate-200/70 bg-surface px-5 sm:px-6"
         role="tablist"
         aria-label="Settings sections"
         onKeyDown={handleTabKeyDown}

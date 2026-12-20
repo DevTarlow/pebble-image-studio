@@ -266,7 +266,7 @@ export function Lightbox({
               onClick={onPrev}
               aria-label="Previous image"
               title="Previous image (←)"
-              className="absolute left-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-slate-300/70 bg-white/85 text-slate-700 shadow-sm backdrop-blur transition-colors hover:bg-white hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+              className="absolute left-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-slate-300/70 bg-white/95 text-slate-700 shadow-sm transition-colors hover:bg-white hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -302,7 +302,7 @@ export function Lightbox({
               onClick={onNext}
               aria-label="Next image"
               title="Next image (→)"
-              className="absolute right-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-slate-300/70 bg-white/85 text-slate-700 shadow-sm backdrop-blur transition-colors hover:bg-white hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+              className="absolute right-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-slate-300/70 bg-white/95 text-slate-700 shadow-sm transition-colors hover:bg-white hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
             >
               <svg
                 viewBox="0 0 24 24"

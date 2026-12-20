@@ -12,4 +12,4 @@ export const STEP_TITLE =
 export const STEP_DESCRIPTION = "mt-3 max-w-xl text-sm leading-6 text-slate-600";
 
 export const CARD =
-  "w-full overflow-hidden rounded-[28px] border border-slate-200/80 bg-raised/90 p-6 shadow-[0_28px_90px_-52px_rgba(62,53,44,0.5)] backdrop-blur sm:p-10";
+  "w-full overflow-hidden rounded-[28px] border border-slate-200/80 bg-raised p-6 shadow-[0_28px_90px_-52px_rgba(62,53,44,0.5)] sm:p-10";

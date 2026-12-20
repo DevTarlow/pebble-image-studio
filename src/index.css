@@ -63,8 +63,7 @@
   }
 
   dialog.modal-panel::backdrop {
-    background-color: rgb(2 6 23 / 0.55);
-    backdrop-filter: blur(2px);
+    background-color: rgb(2 6 23 / 0.58);
   }
 
   dialog:modal {

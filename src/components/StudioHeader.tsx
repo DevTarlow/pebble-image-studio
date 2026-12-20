@@ -88,7 +88,7 @@ export function StudioHeader({
   const engineRunning = !externalEndpoint && engineStatus?.running === true;
 
   return (
-    <header className="relative z-30 shrink-0 border-b border-slate-200/70 bg-canvas/90 backdrop-blur">
+    <header className="relative z-30 shrink-0 border-b border-slate-200/70 bg-canvas">
       <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3 sm:px-6">
         <div className="flex shrink-0 items-center gap-2.5">
           <div

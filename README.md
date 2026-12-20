@@ -22,7 +22,7 @@ You need:
 
 Cards with more than 12 GB of VRAM run the same pack. The RAM check leaves room for firmware-reserved memory, so a PC sold as 32 GB should pass even if your OS reports slightly less.
 
-Those totals are the floor. Before loading the model, Pebble also checks live free VRAM, available system RAM, and disk space. Loading requires at least **10 GB of free VRAM**, with 2 GB held back for your desktop and the rest covering the Q4 weights and working buffers. If another app is holding too much memory, Pebble stops and tells you why so your PC doesn't start swapping or run out of memory. Close other GPU-heavy apps and try again.
+Those totals are the floor. Before loading the model, Pebble also checks live free VRAM, available system RAM, and disk space. Pebble always holds back **2 GB** for your desktop and requires at least **8.5 GB of free VRAM** for text-to-image, transparent PNGs, and brush/mask edits, or **10 GB of free VRAM** for reference edits (and onboarding's smoke test). If another app is holding too much memory, Pebble stops and tells you how much is free and how much more to clear so your PC doesn't start swapping or run out of memory. Close other GPU-heavy apps and try again.
 
 ## Model profile
 
