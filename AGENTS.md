@@ -97,7 +97,7 @@ Do not claim a phase is done until the builds, tests, and any required hardware 
 - When adding files that hold local data (workspaces, SQLite catalogs, thumbnail caches, benchmark output, engine binaries, env files), extend `.gitignore` in the same task. Nothing local or secret belongs in the repo.
 
 ## Frontend & UI Standards
-- Always invoke and follow the `modern-web-guidance` skill (`.agents/skills/modern-web-guidance/`) whenever creating, modifying, or reviewing HTML, CSS, or frontend UI components; run its `search`/`retrieve` flow before writing ad-hoc UI code.
+- Always invoke and follow the `modern-web-guidance` skill whenever creating, modifying, or reviewing HTML, CSS, or frontend UI components; run its `search`/`retrieve` flow before writing ad-hoc UI code. The skill is a local checkout at `.agents/skills/modern-web-guidance/`, which is gitignored and not present in a fresh clone; if it is missing, install it with `npx modern-web-guidance@latest install` or run the same `search`/`retrieve` flow with `npx -y modern-web-guidance@latest`.
 - Prioritize native HTML/CSS platform capabilities, semantic markup, and built-in accessibility patterns (e.g. `<dialog>`, popover, landmarks, live regions) before adding custom JavaScript or third-party UI workarounds.
 
 ## Scope Guardrails (v1)
