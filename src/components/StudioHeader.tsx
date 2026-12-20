@@ -1,3 +1,4 @@
+import appIcon from "../assets/app-icon.png";
 import type { EngineStatus } from "../lib/generation";
 
 interface EnginePill {
@@ -91,12 +92,12 @@ export function StudioHeader({
     <header className="relative z-30 shrink-0 border-b border-slate-200/70 bg-canvas">
       <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3 sm:px-6">
         <div className="flex shrink-0 items-center gap-2.5">
-          <div
+          <img
+            src={appIcon}
+            alt=""
             aria-hidden="true"
-            className="grid size-9 shrink-0 place-items-center rounded-2xl bg-brand-ink shadow-sm"
-          >
-            <div className="size-[18px] rounded-[48%_52%_46%_54%] bg-brand-pebble" />
-          </div>
+            className="size-9 shrink-0 rounded-xl shadow-xs"
+          />
           <p className="font-serif text-base font-semibold tracking-tight text-slate-950">
             Pebble
           </p>

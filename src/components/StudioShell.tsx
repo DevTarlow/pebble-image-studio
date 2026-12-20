@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import appIcon from "../assets/app-icon.png";
 import { APP_VERSION } from "../lib/ui";
 
 export function StudioShell({
@@ -25,12 +26,12 @@ export function StudioShell({
       <div className="relative mx-auto flex min-h-screen w-full max-w-3xl flex-col px-5 py-8 sm:px-8 sm:py-12">
         <header className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div
+            <img
+              src={appIcon}
+              alt=""
               aria-hidden="true"
-              className="grid size-10 shrink-0 place-items-center rounded-2xl bg-brand-ink shadow-sm"
-            >
-              <div className="size-5 rounded-[48%_52%_46%_54%] bg-brand-pebble" />
-            </div>
+              className="size-10 shrink-0 rounded-xl shadow-xs"
+            />
             <div>
               <p className="font-serif text-lg font-semibold leading-tight tracking-tight">
                 Pebble Image Studio
