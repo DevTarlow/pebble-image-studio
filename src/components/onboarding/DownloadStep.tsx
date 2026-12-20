@@ -243,10 +243,31 @@ export function DownloadStep({
           )}
           {finishFailure !== null && <InlineError failure={finishFailure} />}
           {finishing && (
-            <p role="status" className="mt-3 text-xs leading-5 text-slate-600">
-              Loading the model, encoding a prompt, and generating one small
-              test image. The first load can take a couple of minutes.
-            </p>
+            <div
+              role="status"
+              aria-live="polite"
+              className="mt-4 rounded-2xl border border-amber-200/80 bg-amber-50/70 p-4"
+            >
+              <div className="flex items-start gap-3">
+                <span
+                  aria-hidden="true"
+                  className="mt-0.5 size-4 shrink-0 animate-spin rounded-full border-2 border-amber-200 border-t-amber-700 motion-reduce:animate-none"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium text-amber-950">
+                    Running startup smoke test
+                  </p>
+                  <p className="mt-1 text-xs leading-5 text-amber-900/80">
+                    Loading the model, encoding a prompt, and generating one
+                    small test image. The first load can take a couple of
+                    minutes.
+                  </p>
+                  <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-amber-900/10">
+                    <div className="h-full w-1/3 animate-pulse rounded-full bg-amber-600 motion-reduce:animate-none" />
+                  </div>
+                </div>
+              </div>
+            </div>
           )}
 
           <ul className="mt-4 space-y-3">

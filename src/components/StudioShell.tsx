@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { APP_VERSION } from "../lib/ui";
+
 export function StudioShell({
   headerAside,
   footerText = "Everything stays on this PC.",
@@ -45,7 +47,7 @@ export function StudioShell({
 
         <footer className="flex items-center justify-between gap-4 text-xs text-slate-500">
           <p>{footerText}</p>
-          <p className="hidden sm:block">Version 0.1</p>
+          <p className="hidden sm:block">Version {APP_VERSION}</p>
         </footer>
       </div>
     </main>

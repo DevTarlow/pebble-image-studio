@@ -172,6 +172,22 @@ function SupportedHardware({
   );
 }
 
+export function HardwareRequirementsList() {
+  return (
+    <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50/80 p-5">
+      <p className="text-sm font-medium text-slate-900">
+        What the studio needs in v1
+      </p>
+      <ul className="mt-3 space-y-2.5 text-sm text-slate-600">
+        <Requirement>An NVIDIA GPU with a working driver</Requirement>
+        <Requirement>At least 12 GB of VRAM</Requirement>
+        <Requirement>At least 32 GB of system RAM</Requirement>
+        <Requirement>Windows or Linux</Requirement>
+      </ul>
+    </div>
+  );
+}
+
 function UnsupportedHardware({
   report,
   onRetry,
@@ -188,17 +204,7 @@ function UnsupportedHardware({
       <h1 className={STEP_TITLE}>Hardware Not Supported Yet</h1>
       <p className={STEP_DESCRIPTION}>{message}</p>
 
-      <div className="mt-6 rounded-2xl border border-slate-200 bg-slate-50/80 p-5">
-        <p className="text-sm font-medium text-slate-900">
-          What the studio needs in v1
-        </p>
-        <ul className="mt-3 space-y-2.5 text-sm text-slate-600">
-          <Requirement>An NVIDIA GPU with a working driver</Requirement>
-          <Requirement>At least 12 GB of VRAM</Requirement>
-          <Requirement>At least 32 GB of system RAM</Requirement>
-          <Requirement>Windows or Linux</Requirement>
-        </ul>
-      </div>
+      <HardwareRequirementsList />
 
       <StepFooter>
         <p className="mr-auto text-xs text-slate-500">

@@ -15,7 +15,11 @@ import type { Generation } from "../lib/workspace";
 
 export type ImageGenerationState =
   | { status: "idle" }
-  | { status: "generating"; progress: GenerationProgressEvent | null }
+  | {
+      status: "generating";
+      progress: GenerationProgressEvent | null;
+      stopping: boolean;
+    }
   | { status: "failed"; failure: CommandFailure };
 
 export function useImageGeneration() {
@@ -23,6 +27,7 @@ export function useImageGeneration() {
     status: "idle",
   });
   const active = useRef(false);
+  const userAborted = useRef(false);
 
   async function generate(
     input: GenerateImageInput,
@@ -32,24 +37,33 @@ export function useImageGeneration() {
     }
 
     active.current = true;
-    setState({ status: "generating", progress: null });
+    userAborted.current = false;
+    setState({ status: "generating", progress: null, stopping: false });
     let unlisten: (() => void) | null = null;
 
     try {
       unlisten = await listenForGenerationProgress((progress) => {
         if (active.current) {
-          setState({ status: "generating", progress });
+          setState((current) => ({
+            status: "generating",
+            progress,
+            stopping:
+              current.status === "generating" ? current.stopping : false,
+          }));
         }
       });
       const generation = await generateImage(input);
       active.current = false;
+      userAborted.current = false;
       setState({ status: "idle" });
       return generation;
     } catch (error: unknown) {
+      const aborted = userAborted.current;
       active.current = false;
+      userAborted.current = false;
       const failure = describeCommandFailure(error);
-      if (failure.code === "cancelled") {
-        // The user stopped the generation; that is not a failure.
+      if (aborted || failure.code === "cancelled") {
+        // The user stopped the generation or freed VRAM; that is not a failure.
         setState({ status: "idle" });
         return null;
       }
@@ -60,6 +74,7 @@ export function useImageGeneration() {
       return null;
     } finally {
       active.current = false;
+      userAborted.current = false;
       unlisten?.();
     }
   }
@@ -68,10 +83,25 @@ export function useImageGeneration() {
     if (!active.current) {
       return;
     }
+    userAborted.current = true;
+    setState((current) =>
+      current.status === "generating" ? { ...current, stopping: true } : current,
+    );
     try {
       await cancelGeneration();
     } catch {
       // The in-flight generate settles on its own when the engine job ends.
+    }
+  }
+
+  function markUserAborted() {
+    if (active.current) {
+      userAborted.current = true;
+      setState((current) =>
+        current.status === "generating"
+          ? { ...current, stopping: true }
+          : current,
+      );
     }
   }
 
@@ -81,5 +111,5 @@ export function useImageGeneration() {
     );
   }
 
-  return { state, generate, cancel, clearFailure };
+  return { state, generate, cancel, markUserAborted, clearFailure };
 }

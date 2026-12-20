@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+
 import type { ImageGenerationState } from "../hooks/useImageGeneration";
 import { InlineError } from "./InlineError";
 
@@ -5,9 +7,19 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+function formatElapsed(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
 function stageLabel(
   progress: Extract<ImageGenerationState, { status: "generating" }>["progress"],
+  stopping: boolean,
 ): string {
+  if (stopping) {
+    return "Stopping generation…";
+  }
   if (progress === null) {
     return "Starting the studio engine…";
   }
@@ -40,6 +52,22 @@ function stageLabel(
 }
 
 export function GenerationStatus({ state }: { state: ImageGenerationState }) {
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const generating = state.status === "generating";
+
+  useEffect(() => {
+    if (!generating) {
+      setElapsedSeconds(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setElapsedSeconds(0);
+    const id = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [generating]);
+
   if (state.status === "idle") {
     return null;
   }
@@ -48,8 +76,9 @@ export function GenerationStatus({ state }: { state: ImageGenerationState }) {
     return <InlineError failure={state.failure} />;
   }
 
-  const { progress } = state;
+  const { progress, stopping } = state;
   const fraction =
+    !stopping &&
     progress?.completed !== null &&
     progress?.completed !== undefined &&
     progress.total !== null &&
@@ -65,13 +94,12 @@ export function GenerationStatus({ state }: { state: ImageGenerationState }) {
     >
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs font-medium text-amber-950">
-          {stageLabel(progress)}
+          {stageLabel(progress, stopping)}
         </p>
-        {fraction !== null && (
-          <span className="shrink-0 text-[13px] tabular-nums text-amber-800">
-            {Math.round(fraction * 100)}%
-          </span>
-        )}
+        <span className="flex shrink-0 items-center gap-2 text-xs tabular-nums text-amber-800">
+          {elapsedSeconds > 0 && <span>{formatElapsed(elapsedSeconds)}</span>}
+          {fraction !== null && <span>{Math.round(fraction * 100)}%</span>}
+        </span>
       </div>
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-amber-900/10">
         {fraction !== null ? (

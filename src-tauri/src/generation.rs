@@ -106,6 +106,8 @@ impl Drop for GenerationPermit {
 #[derive(Clone, Default)]
 pub struct ActiveJob {
     current: Arc<Mutex<Option<ActiveJobInfo>>>,
+    generating: Arc<AtomicBool>,
+    cancel_requested: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -114,12 +116,35 @@ struct ActiveJobInfo {
     job_id: String,
 }
 
+pub struct ActiveGenerationGuard {
+    tracker: ActiveJob,
+}
+
+impl Drop for ActiveGenerationGuard {
+    fn drop(&mut self) {
+        self.tracker.generating.store(false, Ordering::Release);
+        self.tracker.cancel_requested.store(false, Ordering::Release);
+    }
+}
+
 pub struct ActiveJobRegistration {
     tracker: ActiveJob,
     job_id: String,
 }
 
 impl ActiveJob {
+    fn begin(&self) -> ActiveGenerationGuard {
+        self.cancel_requested.store(false, Ordering::Release);
+        self.generating.store(true, Ordering::Release);
+        ActiveGenerationGuard {
+            tracker: self.clone(),
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancel_requested.load(Ordering::Acquire)
+    }
+
     fn register(&self, base_url: &str, job_id: &str) -> ActiveJobRegistration {
         if let Ok(mut current) = self.current.lock() {
             *current = Some(ActiveJobInfo {
@@ -151,19 +176,34 @@ impl Drop for ActiveJobRegistration {
     }
 }
 
-/// Cancels the tracked job, if any. Returns false when no generation is in
-/// flight. A job that already finished counts as cancelled successfully.
+/// Cancels the tracked job or an in-flight cold start. Returns false when no
+/// generation is active. A job that already finished counts as cancelled
+/// successfully.
 pub async fn cancel_active(tracker: &ActiveJob) -> Result<bool, GenerationError> {
+    if !tracker.generating.load(Ordering::Acquire) {
+        let info = tracker
+            .current
+            .lock()
+            .ok()
+            .and_then(|current| current.clone());
+        let Some(info) = info else {
+            return Ok(false);
+        };
+        let client = SdClient::new(info.base_url)?;
+        client.cancel_job(&info.job_id).await?;
+        return Ok(true);
+    }
+
+    tracker.cancel_requested.store(true, Ordering::Release);
     let info = tracker
         .current
         .lock()
         .ok()
         .and_then(|current| current.clone());
-    let Some(info) = info else {
-        return Ok(false);
-    };
-    let client = SdClient::new(info.base_url)?;
-    client.cancel_job(&info.job_id).await?;
+    if let Some(info) = info {
+        let client = SdClient::new(info.base_url)?;
+        client.cancel_job(&info.job_id).await?;
+    }
     Ok(true)
 }
 
@@ -465,6 +505,7 @@ where
     F: Fn(GenerationProgressEvent) + Send + Sync,
 {
     let _permit = gate.try_start().ok_or(GenerationError::Busy)?;
+    let _active_guard = active_job.begin();
 
     let prompt = input.prompt.trim().to_string();
     if prompt.is_empty() {
@@ -584,9 +625,22 @@ where
             lora_dir,
             max_vram_bytes: vram_cap_bytes,
         };
-        let base_url = sidecar.ensure_running(launch_config).await?;
+        let base_url = sidecar
+            .ensure_running_cancellable(launch_config, Some(&active_job.cancel_requested))
+            .await
+            .map_err(|error| {
+                if matches!(error, SidecarError::StartCancelled) {
+                    GenerationError::Cancelled
+                } else {
+                    GenerationError::Sidecar(error)
+                }
+            })?;
         (base_url, loras)
     };
+
+    if active_job.is_cancelled() {
+        return Err(GenerationError::Cancelled);
+    }
 
     let client = SdClient::new(base_url).map_err(|error| with_endpoint_context(error, external))?;
     let request = build_api_request(
@@ -1361,12 +1415,56 @@ fn inspect_png(bytes: &[u8]) -> Option<PngInfo> {
         return None;
     }
 
-    let has_alpha = matches!(color_type, Some(4 | 6)) || has_transparency_chunk;
+    let header_has_alpha = matches!(color_type, Some(4 | 6)) || has_transparency_chunk;
+    let has_alpha = if matches!(color_type, Some(4 | 6)) {
+        // sd-server may encode fully opaque images as 32-bit RGBA; inspect
+        // actual pixel alpha when the stream decodes cleanly so opaque photos
+        // are not mislabeled as transparent.
+        has_transparent_pixels(bytes).unwrap_or(header_has_alpha)
+    } else {
+        has_transparency_chunk
+    };
     Some(PngInfo {
         width,
         height,
         has_alpha,
     })
+}
+
+fn has_transparent_pixels(bytes: &[u8]) -> Option<bool> {
+    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    let mut reader = decoder.read_info().ok()?;
+    let info = reader.info();
+    if !matches!(
+        info.color_type,
+        png::ColorType::Rgba | png::ColorType::GrayscaleAlpha
+    ) {
+        return Some(info.trns.is_some());
+    }
+    let buffer_size = reader.output_buffer_size()?;
+    let mut buffer = vec![0u8; buffer_size];
+    let frame = reader.next_frame(&mut buffer).ok()?;
+    let pixels = &buffer[..frame.buffer_size()];
+    let channels = match frame.color_type {
+        png::ColorType::Rgba => 4usize,
+        png::ColorType::GrayscaleAlpha => 2usize,
+        _ => return Some(false),
+    };
+    let bytes_per_sample = if frame.bit_depth == png::BitDepth::Sixteen {
+        2usize
+    } else {
+        1usize
+    };
+    let stride = channels * bytes_per_sample;
+    let alpha_byte = (channels - 1) * bytes_per_sample;
+    let transparent = pixels.chunks_exact(stride).any(|pixel| {
+        if bytes_per_sample == 1 {
+            pixel[alpha_byte] < 255
+        } else {
+            pixel[alpha_byte] < 255 || pixel[alpha_byte + 1] < 255
+        }
+    });
+    Some(transparent)
 }
 
 fn next_seed() -> i64 {
@@ -1523,6 +1621,48 @@ mod tests {
         assert!(rgba.has_alpha);
 
         assert!(inspect_png(b"not a png").is_none());
+    }
+
+    fn encoded_rgba_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut out, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().expect("write PNG header");
+            writer.write_image_data(pixels).expect("write PNG pixels");
+        }
+        out
+    }
+
+    #[test]
+    fn png_inspection_distinguishes_opaque_rgba_from_transparent_rgba() {
+        let opaque_pixels = vec![200, 120, 60, 255, 10, 20, 30, 255, 0, 0, 0, 255, 255, 255, 255, 255];
+        let opaque = inspect_png(&encoded_rgba_png(2, 2, &opaque_pixels)).expect("opaque RGBA PNG");
+        assert!(!opaque.has_alpha);
+
+        let mut transparent_pixels = opaque_pixels;
+        transparent_pixels[7] = 128;
+        let transparent =
+            inspect_png(&encoded_rgba_png(2, 2, &transparent_pixels)).expect("transparent RGBA PNG");
+        assert!(transparent.has_alpha);
+    }
+
+    #[tokio::test]
+    async fn active_job_tracks_pre_submit_cancellation() {
+        let active = ActiveJob::default();
+        assert!(!cancel_active(&active).await.expect("idle cancel"));
+
+        {
+            let _guard = active.begin();
+            assert!(!active.is_cancelled());
+            assert!(cancel_active(&active).await.expect("pre-submit cancel"));
+            assert!(active.is_cancelled());
+        }
+
+        // Guard drop clears both generating and cancel_requested flags.
+        assert!(!active.is_cancelled());
+        assert!(!cancel_active(&active).await.expect("post-guard cancel"));
     }
 
     #[test]

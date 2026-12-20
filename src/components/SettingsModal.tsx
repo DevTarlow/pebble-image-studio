@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import {
   getAdvancedSettings,
@@ -17,14 +17,15 @@ import { getModelPlan, type ModelPlan } from "../lib/models";
 import {
   deleteBin,
   listBins,
+  openModelsFolder,
   openWorkspaceFolder,
   renameBin,
   type Bin,
 } from "../lib/workspace";
+import { APP_VERSION } from "../lib/ui";
 import { InlineError } from "./InlineError";
 import { Modal } from "./Modal";
 
-const APP_VERSION = "0.1.0";
 const GIB_BYTES = 1024 * 1024 * 1024;
 
 function BinsSettings({
@@ -266,7 +267,16 @@ function AdvancedSettingsForm({
   const [endpoint, setEndpoint] = useState(initial.endpointUrl ?? "");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const savedTimer = useRef<number | null>(null);
   const [saveFailure, setSaveFailure] = useState<CommandFailure | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimer.current !== null) {
+        window.clearTimeout(savedTimer.current);
+      }
+    };
+  }, []);
   const [testStatus, setTestStatus] = useState<
     "idle" | "testing" | "success" | "failed"
   >("idle");
@@ -335,6 +345,13 @@ function AdvancedSettingsForm({
       setUseEndpoint(normalized.endpointUrl !== null);
       setEndpoint(normalized.endpointUrl ?? "");
       setSaved(true);
+      if (savedTimer.current !== null) {
+        window.clearTimeout(savedTimer.current);
+      }
+      savedTimer.current = window.setTimeout(() => {
+        setSaved(false);
+        savedTimer.current = null;
+      }, 3000);
       onSaved(normalized);
     } catch (error: unknown) {
       setSaveFailure(describeCommandFailure(error));
@@ -559,7 +576,9 @@ export function SettingsModal({
   const [folderFailure, setFolderFailure] = useState<CommandFailure | null>(
     null,
   );
-  const [opening, setOpening] = useState(false);
+  const [openingTarget, setOpeningTarget] = useState<
+    "workspace" | "models" | null
+  >(null);
   const [tab, setTab] = useState<"general" | "advanced">("general");
   const [advancedRevealed, setAdvancedRevealed] = useState(false);
   const [versionClicks, setVersionClicks] = useState(0);
@@ -569,6 +588,10 @@ export function SettingsModal({
   );
   const [advancedLoading, setAdvancedLoading] = useState(true);
   const [modelPlan, setModelPlan] = useState<ModelPlan | null>(null);
+  const generalTabId = useId();
+  const advancedTabId = useId();
+  const generalTabRef = useRef<HTMLButtonElement>(null);
+  const advancedTabRef = useRef<HTMLButtonElement>(null);
 
   async function loadAdvanced() {
     setAdvancedLoading(true);
@@ -589,15 +612,38 @@ export function SettingsModal({
       .catch(() => setModelPlan(null));
   }, []);
 
-  async function openFolder() {
-    setOpening(true);
+  async function openFolder(target: "workspace" | "models") {
+    setOpeningTarget(target);
     setFolderFailure(null);
     try {
-      await openWorkspaceFolder();
+      if (target === "workspace") {
+        await openWorkspaceFolder();
+      } else {
+        await openModelsFolder();
+      }
     } catch (error: unknown) {
       setFolderFailure(describeCommandFailure(error));
     } finally {
-      setOpening(false);
+      setOpeningTarget(null);
+    }
+  }
+
+  function handleTabKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (!advancedRevealed) {
+      return;
+    }
+    let next: "general" | "advanced" | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      next = tab === "general" ? "advanced" : "general";
+    } else if (event.key === "Home") {
+      next = "general";
+    } else if (event.key === "End") {
+      next = "advanced";
+    }
+    if (next !== null) {
+      event.preventDefault();
+      setTab(next);
+      (next === "general" ? generalTabRef : advancedTabRef).current?.focus();
     }
   }
 
@@ -619,32 +665,33 @@ export function SettingsModal({
       width="max-w-2xl"
     >
       <div
-        className="sticky top-0 z-10 flex items-center gap-1 border-b border-slate-200/70 bg-surface/95 px-5 py-2.5 backdrop-blur sm:px-6"
-        role="group"
+        className="sticky top-0 z-10 flex items-center gap-1 border-b border-slate-200/70 bg-surface/95 px-5 backdrop-blur sm:px-6"
+        role="tablist"
         aria-label="Settings sections"
+        onKeyDown={handleTabKeyDown}
       >
         <button
+          ref={generalTabRef}
+          id={generalTabId}
           type="button"
-          aria-pressed={tab === "general"}
+          role="tab"
+          aria-selected={tab === "general"}
+          tabIndex={tab === "general" ? 0 : -1}
           onClick={() => setTab("general")}
-          className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
-            tab === "general"
-              ? "bg-slate-900 text-slate-50"
-              : "text-slate-500 hover:bg-white/70 hover:text-slate-900"
-          }`}
+          className="relative px-3.5 py-3 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600 aria-selected:text-slate-950 aria-selected:after:absolute aria-selected:after:inset-x-2 aria-selected:after:bottom-0 aria-selected:after:border-b-2 aria-selected:after:border-amber-700 aria-selected:after:content-['']"
         >
           General
         </button>
         {advancedRevealed && (
           <button
+            ref={advancedTabRef}
+            id={advancedTabId}
             type="button"
-            aria-pressed={tab === "advanced"}
+            role="tab"
+            aria-selected={tab === "advanced"}
+            tabIndex={tab === "advanced" ? 0 : -1}
             onClick={() => setTab("advanced")}
-            className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
-              tab === "advanced"
-                ? "bg-slate-900 text-slate-50"
-                : "text-slate-500 hover:bg-white/70 hover:text-slate-900"
-            }`}
+            className="relative px-3.5 py-3 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600 aria-selected:text-slate-950 aria-selected:after:absolute aria-selected:after:inset-x-2 aria-selected:after:bottom-0 aria-selected:after:border-b-2 aria-selected:after:border-amber-700 aria-selected:after:content-['']"
           >
             Advanced
           </button>
@@ -652,7 +699,11 @@ export function SettingsModal({
       </div>
 
       {tab === "general" && (
-        <div className="flex flex-col gap-7 p-5 sm:p-6">
+        <div
+          role="tabpanel"
+          aria-labelledby={generalTabId}
+          className="flex flex-col gap-7 p-5 sm:p-6"
+        >
           <section>
             <h3 className="font-serif text-xl font-medium tracking-tight text-slate-950">
               Local studio
@@ -687,14 +738,28 @@ export function SettingsModal({
                 </p>
               </div>
             )}
-            <button
-              type="button"
-              disabled={opening}
-              onClick={() => void openFolder()}
-              className="mt-4 inline-flex items-center justify-center rounded-full border border-slate-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
-            >
-              {opening ? "Opening folder…" : "Open workspace folder"}
-            </button>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={openingTarget !== null}
+                onClick={() => void openFolder("workspace")}
+                className="inline-flex items-center justify-center rounded-full border border-slate-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+              >
+                {openingTarget === "workspace"
+                  ? "Opening folder…"
+                  : "Open workspace folder"}
+              </button>
+              <button
+                type="button"
+                disabled={openingTarget !== null}
+                onClick={() => void openFolder("models")}
+                className="inline-flex items-center justify-center rounded-full border border-slate-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+              >
+                {openingTarget === "models"
+                  ? "Opening folder…"
+                  : "Open models folder"}
+              </button>
+            </div>
             {folderFailure !== null && <InlineError failure={folderFailure} />}
           </section>
 
@@ -707,7 +772,7 @@ export function SettingsModal({
               type="button"
               onClick={tapVersion}
               title={`Version ${APP_VERSION}`}
-              className="cursor-default rounded-full px-1 py-1 text-xs text-slate-400 focus:outline-none"
+              className="cursor-default rounded-full px-1 py-1 text-xs text-slate-400 focus:outline-none focus-visible:ring-1 focus-visible:ring-slate-300"
             >
               Version {APP_VERSION}
             </button>
@@ -721,7 +786,7 @@ export function SettingsModal({
       )}
 
       {tab === "advanced" && advancedRevealed && (
-        <div>
+        <div role="tabpanel" aria-labelledby={advancedTabId}>
           {advancedLoading && advanced === null && (
             <p className="p-5 text-xs text-slate-400 sm:p-6">
               Loading advanced settings…

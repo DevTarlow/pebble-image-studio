@@ -20,12 +20,30 @@ import {
 } from "../lib/studio";
 import {
   allowMediaFiles,
+  getGeneration,
   listBins,
   listGenerations,
   type Bin,
   type Generation,
   type WorkspaceInfo,
 } from "../lib/workspace";
+
+const PROMPT_BAR_STORAGE_KEY = "pebble:promptbar-open";
+
+function loadPromptBarOpen(): boolean {
+  try {
+    const stored = window.localStorage.getItem(PROMPT_BAR_STORAGE_KEY);
+    if (stored === "0") {
+      return false;
+    }
+    if (stored === "1") {
+      return true;
+    }
+  } catch {
+    // Storage can be unavailable; default to expanded on first launch.
+  }
+  return true;
+}
 
 export function useStudioWorkspace({
   workspace,
@@ -58,9 +76,27 @@ export function useStudioWorkspace({
   const [selectedGeneration, setSelectedGeneration] =
     useState<Generation | null>(null);
   const [brushSource, setBrushSource] = useState<Generation | null>(null);
+  const [bucketsOpen, setBucketsOpen] = useState(false);
+  const [promptBarOpen, setPromptBarOpenState] = useState<boolean>(
+    loadPromptBarOpen,
+  );
+  const [promptFocusTick, setPromptFocusTick] = useState(0);
+  const [lastGeneratedTick, setLastGeneratedTick] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newBinOpen, setNewBinOpen] = useState(false);
   const [confirmUnload, setConfirmUnload] = useState(false);
+
+  function setPromptBarOpen(next: boolean, focusPrompt = false) {
+    setPromptBarOpenState(next);
+    if (next && focusPrompt) {
+      setPromptFocusTick((current) => current + 1);
+    }
+    try {
+      window.localStorage.setItem(PROMPT_BAR_STORAGE_KEY, next ? "1" : "0");
+    } catch {
+      // Storage can be unavailable; the in-memory state still applies.
+    }
+  }
 
   const generation = useImageGeneration();
   const engine = useEngineStatus();
@@ -158,6 +194,7 @@ export function useStudioWorkspace({
       bin,
     ]);
     setActiveBinId(bin.id);
+    setBucketsOpen(true);
     setNewBinOpen(false);
   }
 
@@ -219,9 +256,16 @@ export function useStudioWorkspace({
 
   function useGenerationAsReference(target: Generation) {
     if (referenceLimitReached) {
+      setPromptBarOpen(true);
+      setReferenceNotice(
+        `This setup supports up to ${referenceLimit} reference ${
+          referenceLimit === 1 ? "image" : "images"
+        }. Remove the current reference to swap it.`,
+      );
       return;
     }
     setSelectedGeneration(null);
+    setPromptBarOpen(true);
     void addReferences([joinPath(workspace.path, target.filename)]);
   }
 
@@ -236,7 +280,22 @@ export function useStudioWorkspace({
     setPrompt(target.prompt);
     setIsRgba(target.isRgba);
     setSelectedGeneration(null);
+    setPromptBarOpen(true, true);
     generation.clearFailure();
+  }
+
+  async function openGenerationById(id: number) {
+    const existing = generations.find((entry) => entry.id === id);
+    if (existing !== undefined) {
+      setSelectedGeneration(existing);
+      return;
+    }
+    try {
+      const fetched = await getGeneration(id);
+      setSelectedGeneration(fetched);
+    } catch {
+      // The parent may have been deleted; ignore quietly.
+    }
   }
 
   function openBrush(target: Generation) {
@@ -256,19 +315,20 @@ export function useStudioWorkspace({
       ]);
       setGalleryStatus("ready");
       setGalleryFailure(null);
-      window.requestAnimationFrame(() => {
-        const reduceMotion = window.matchMedia(
-          "(prefers-reduced-motion: reduce)",
-        ).matches;
-        galleryScroll.current?.scrollTo({
-          top: 0,
-          behavior: reduceMotion ? "auto" : "smooth",
-        });
-      });
+      setLastGeneratedTick((current) => current + 1);
     } else {
       refreshGallery();
     }
     void engine.refresh();
+  }
+
+  async function generateFromBrush(input: GenerateImageInput): Promise<Generation | null> {
+    const result = await generation.generate(input);
+    if (result !== null) {
+      setBrushSource(null);
+      showResult(result);
+    }
+    return result;
   }
 
   async function generateFromPrompt() {
@@ -293,6 +353,9 @@ export function useStudioWorkspace({
 
   async function unloadNow() {
     setConfirmUnload(false);
+    if (generating) {
+      generation.markUserAborted();
+    }
     await engine.freeVram();
   }
 
@@ -348,6 +411,12 @@ export function useStudioWorkspace({
     setSelectedGeneration,
     brushSource,
     setBrushSource,
+    bucketsOpen,
+    setBucketsOpen,
+    promptBarOpen,
+    setPromptBarOpen,
+    promptFocusTick,
+    lastGeneratedTick,
     settingsOpen,
     setSettingsOpen,
     newBinOpen,
@@ -366,8 +435,10 @@ export function useStudioWorkspace({
     binCreated,
     useGenerationAsReference,
     reusePrompt,
+    openGenerationById,
     openBrush,
     showResult,
+    generateFromBrush,
     generateFromPrompt,
     unloadNow,
     requestFreeVram,

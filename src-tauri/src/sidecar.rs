@@ -4,6 +4,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -51,6 +52,8 @@ pub enum SidecarError {
     StartExited(StartupFailure),
     #[error("The local image engine didn't become ready in time.")]
     StartTimeout,
+    #[error("The generation was stopped before the engine was ready.")]
+    StartCancelled,
     #[error("We couldn't reserve a local port for the image engine.")]
     NoPort,
     #[error("There isn't enough free GPU memory to load the image model safely.")]
@@ -117,6 +120,7 @@ impl From<SidecarError> for CommandError {
                         .to_string(),
                 ),
             ),
+            SidecarError::StartCancelled => ("cancelled", None),
             SidecarError::NoPort => (
                 "enginePortUnavailable",
                 Some("Close the app using that local port or try again.".to_string()),
@@ -267,7 +271,19 @@ impl SidecarManager {
     }
 
     pub async fn ensure_running(&self, config: EngineLaunchConfig) -> Result<String, SidecarError> {
+        self.ensure_running_cancellable(config, None).await
+    }
+
+    pub async fn ensure_running_cancellable(
+        &self,
+        config: EngineLaunchConfig,
+        cancel_requested: Option<&AtomicBool>,
+    ) -> Result<String, SidecarError> {
         let _lifecycle = self.inner.lifecycle.lock().await;
+
+        if cancel_requested.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            return Err(SidecarError::StartCancelled);
+        }
 
         {
             let mut state = self.lock_state();
@@ -340,6 +356,10 @@ impl SidecarManager {
             if started_at.elapsed() >= STARTUP_TIMEOUT {
                 self.abort_engine(&base_url);
                 return Err(SidecarError::StartTimeout);
+            }
+            if cancel_requested.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                self.abort_engine(&base_url);
+                return Err(SidecarError::StartCancelled);
             }
 
             let health_url = format!("{base_url}/sdcpp/v1/models/status");

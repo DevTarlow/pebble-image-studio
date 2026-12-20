@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { useHardwareProbe } from "../hooks/useHardwareProbe";
 import { useStudioWorkspace } from "../hooks/useStudioWorkspace";
 import type { HardwareProfile, HardwareReport } from "../lib/hardware";
-import type { WorkspaceInfo } from "../lib/workspace";
+import type { Generation, WorkspaceInfo } from "../lib/workspace";
 import { BrushEditModal } from "./BrushEditModal";
 import { BucketBar } from "./BucketBar";
 import { Gallery } from "./Gallery";
@@ -11,6 +11,7 @@ import { InlineError } from "./InlineError";
 import { Lightbox } from "./Lightbox";
 import { Modal } from "./Modal";
 import { NewBinDialog } from "./NewBinDialog";
+import { HardwareRequirementsList } from "./onboarding/HardwareStep";
 import { PromptBar } from "./PromptBar";
 import { SettingsModal } from "./SettingsModal";
 import { StudioHeader } from "./StudioHeader";
@@ -76,10 +77,11 @@ export function Studio({
               {report.blocking?.message ??
                 "Pebble needs a supported NVIDIA GPU with enough VRAM to run."}
             </p>
+            <HardwareRequirementsList />
             <button
               type="button"
               onClick={hardware.retry}
-              className="mt-5 inline-flex items-center justify-center rounded-full border border-slate-300 bg-white/70 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+              className="mt-6 inline-flex items-center justify-center rounded-full border border-slate-300 bg-white/70 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
             >
               Check again
             </button>
@@ -110,7 +112,12 @@ function StudioWorkspace({
   report: HardwareReport;
   profile: HardwareProfile;
 }) {
-  const [bucketsOpen, setBucketsOpen] = useState(false);
+  const [orderedGenerations, setOrderedGenerations] = useState<Generation[]>(
+    [],
+  );
+  const handleOrderedChange = useCallback((ordered: Generation[]) => {
+    setOrderedGenerations(ordered);
+  }, []);
   const {
     bins,
     activeBinId,
@@ -137,6 +144,12 @@ function StudioWorkspace({
     setSelectedGeneration,
     brushSource,
     setBrushSource,
+    bucketsOpen,
+    setBucketsOpen,
+    promptBarOpen,
+    setPromptBarOpen,
+    promptFocusTick,
+    lastGeneratedTick,
     settingsOpen,
     setSettingsOpen,
     newBinOpen,
@@ -155,19 +168,36 @@ function StudioWorkspace({
     binCreated,
     useGenerationAsReference,
     reusePrompt,
+    openGenerationById,
     openBrush,
-    showResult,
+    generateFromBrush,
     generateFromPrompt,
     unloadNow,
     requestFreeVram,
     advancedSaved,
   } = useStudioWorkspace({ workspace, profile });
 
+  const activeBinName =
+    activeBinId === null
+      ? null
+      : (bins.find((bin) => bin.id === activeBinId)?.name ?? null);
+
+  const selectedIndex =
+    selectedGeneration === null
+      ? -1
+      : orderedGenerations.findIndex(
+          (entry) => entry.id === selectedGeneration.id,
+        );
+  const hasPrev = selectedIndex > 0;
+  const hasNext =
+    selectedIndex >= 0 && selectedIndex < orderedGenerations.length - 1;
+
   return (
     <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-canvas text-slate-900">
       <StudioHeader
         binsLocked={generating}
         bucketsOpen={bucketsOpen}
+        hasActiveBucket={activeBinId !== null}
         engineStatus={engine.status}
         engineBusy={engine.busy}
         externalEndpoint={endpointActive}
@@ -221,19 +251,23 @@ function StudioWorkspace({
             onReusePrompt={reusePrompt}
             onUseReference={useGenerationAsReference}
             onBrushEdit={openBrush}
+            onShowAllImages={() => selectBin(null)}
+            onOrderedChange={handleOrderedChange}
             actionsDisabled={generating}
             brushDisabled={brushDisabled}
             referenceLimitReached={referenceLimitReached}
-            activeBinName={
-              activeBinId === null
-                ? null
-                : (bins.find((bin) => bin.id === activeBinId)?.name ?? null)
-            }
+            activeBinId={activeBinId}
+            activeBinName={activeBinName}
+            lastGeneratedTick={lastGeneratedTick}
           />
         </div>
       </main>
 
       <PromptBar
+        open={promptBarOpen}
+        onOpenChange={setPromptBarOpen}
+        focusTick={promptFocusTick}
+        activeBinName={activeBinName}
         prompt={prompt}
         onPromptChange={setPrompt}
         references={references}
@@ -260,6 +294,32 @@ function StudioWorkspace({
           generation={selectedGeneration}
           workspacePath={workspace.path}
           bins={bins}
+          positionLabel={
+            selectedIndex >= 0
+              ? `${selectedIndex + 1} of ${orderedGenerations.length}`
+              : null
+          }
+          onPrev={
+            hasPrev
+              ? () => {
+                  const target = orderedGenerations[selectedIndex - 1];
+                  if (target !== undefined) {
+                    setSelectedGeneration(target);
+                  }
+                }
+              : undefined
+          }
+          onNext={
+            hasNext
+              ? () => {
+                  const target = orderedGenerations[selectedIndex + 1];
+                  if (target !== undefined) {
+                    setSelectedGeneration(target);
+                  }
+                }
+              : undefined
+          }
+          onOpenParent={(parentId) => void openGenerationById(parentId)}
           actionsDisabled={generating}
           brushDisabled={brushDisabled}
           referenceLimitReached={referenceLimitReached}
@@ -268,6 +328,7 @@ function StudioWorkspace({
           onUseReference={useGenerationAsReference}
           onBrushEdit={openBrush}
           onChanged={refreshGallery}
+          onUpdated={setSelectedGeneration}
         />
       )}
 
@@ -277,14 +338,11 @@ function StudioWorkspace({
           source={brushSource}
           workspacePath={workspace.path}
           generationState={generation.state}
-          generate={generation.generate}
+          generate={generateFromBrush}
+          onStop={() => void generation.cancel()}
           onClose={() => {
             setBrushSource(null);
             generation.clearFailure();
-          }}
-          onGenerated={(result) => {
-            setBrushSource(null);
-            showResult(result);
           }}
         />
       )}
@@ -319,12 +377,13 @@ function StudioWorkspace({
           <div className="p-5 sm:p-6">
             <p className="text-sm leading-6 text-slate-600">
               The engine is still working or starting. Stopping it now frees
-              its VRAM immediately, but any image being generated will fail.
+              its VRAM immediately, and the current generation will stop.
               You can generate again afterward.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
+                autoFocus
                 onClick={() => setConfirmUnload(false)}
                 className="rounded-full border border-slate-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
               >

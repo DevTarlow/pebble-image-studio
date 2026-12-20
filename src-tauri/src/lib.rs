@@ -473,6 +473,30 @@ async fn open_workspace_folder(workspace: State<'_, WorkspaceManager>) -> Result
     })
 }
 
+#[tauri::command]
+async fn open_models_folder(workspace: State<'_, WorkspaceManager>) -> Result<(), CommandError> {
+    let workspace = workspace.inner().clone();
+    let folder = run_workspace_task(move || workspace.models_directory()).await?;
+    std::fs::create_dir_all(&folder).map_err(|_| {
+        CommandError::new(
+            "openFolderFailed",
+            "We couldn't prepare the models folder.",
+            Some(
+                "Check that the models folder location is writable, then try again.".to_string(),
+            ),
+        )
+    })?;
+    open_folder(&folder).map_err(|_| {
+        CommandError::new(
+            "openFolderFailed",
+            "We couldn't open the models folder.",
+            Some(
+                "Open the models folder from Explorer or your file manager instead.".to_string(),
+            ),
+        )
+    })
+}
+
 fn open_folder(folder: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     let mut child = Command::new("explorer.exe").arg(folder).spawn()?;
@@ -597,6 +621,7 @@ pub fn run() {
             get_engine_status,
             allow_media_files,
             open_workspace_folder,
+            open_models_folder,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Pebble Image Studio");

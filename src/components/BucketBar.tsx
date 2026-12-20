@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 
 import { describeCommandFailure, type CommandFailure } from "../lib/errors";
 import {
@@ -29,6 +29,26 @@ export function BucketBar({
   const [movingKey, setMovingKey] = useState<string | null>(null);
   const [failure, setFailure] = useState<CommandFailure | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const toastTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimer.current !== null) {
+        window.clearTimeout(toastTimer.current);
+      }
+    };
+  }, []);
+
+  function announce(message: string) {
+    setAnnouncement(message);
+    if (toastTimer.current !== null) {
+      window.clearTimeout(toastTimer.current);
+    }
+    toastTimer.current = window.setTimeout(() => {
+      setAnnouncement("");
+      toastTimer.current = null;
+    }, 2800);
+  }
 
   const targets: DropTarget[] = [
     { key: "all", binId: null, name: "All images" },
@@ -50,7 +70,7 @@ export function BucketBar({
     const pending = dragged.filter((entry) => entry.binId !== target.binId);
     if (pending.length === 0) {
       if (dragged.length > 0) {
-        setAnnouncement(
+        announce(
           target.binId === null
             ? dragged.length === 1
               ? "That image is not in a bucket."
@@ -76,7 +96,7 @@ export function BucketBar({
     setMovingKey(null);
     if (moved > 0) {
       onChanged();
-      setAnnouncement(
+      announce(
         target.binId === null
           ? `Removed ${moved} ${
               moved === 1 ? "image" : "images"
@@ -107,6 +127,7 @@ export function BucketBar({
               <button
                 key={target.key}
                 type="button"
+                aria-pressed={isActive}
                 onClick={() => onSelectBin(target.binId)}
                 onDragOver={(event) => {
                   if (!acceptsDrag(event)) {
@@ -186,9 +207,17 @@ export function BucketBar({
           <InlineError failure={failure} />
         </div>
       )}
-      <p role="status" className="sr-only">
-        {announcement}
-      </p>
+      {announcement.length > 0 && (
+        <div className="mx-auto w-full max-w-6xl px-4 pb-2.5 sm:px-6">
+          <p
+            role="status"
+            aria-live="polite"
+            className="text-xs font-medium text-amber-900"
+          >
+            {announcement}
+          </p>
+        </div>
+      )}
     </section>
   );
 }

@@ -22,7 +22,6 @@ const IMAGE_FILTER = {
   extensions: ["png", "jpg", "jpeg", "webp"],
 };
 const LORA_FILTER = { name: "LoRA", extensions: ["safetensors"] };
-const PROMPT_BAR_STORAGE_KEY = "pebble:promptbar-open";
 
 function ReferenceChip({
   path,
@@ -82,6 +81,10 @@ function ReferenceChip({
 }
 
 export function PromptBar({
+  open,
+  onOpenChange,
+  focusTick,
+  activeBinName,
   prompt,
   onPromptChange,
   references,
@@ -101,6 +104,10 @@ export function PromptBar({
   onGenerate,
   onStop,
 }: {
+  open: boolean;
+  onOpenChange: (next: boolean, focusPrompt?: boolean) => void;
+  focusTick: number;
+  activeBinName: string | null;
   prompt: string;
   onPromptChange: (value: string) => void;
   references: string[];
@@ -124,39 +131,47 @@ export function PromptBar({
   const [loraError, setLoraError] = useState<string | null>(null);
   const [pickerError, setPickerError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
-  const [open, setOpen] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(PROMPT_BAR_STORAGE_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
   const loraContainer = useRef<HTMLDivElement>(null);
+  const loraTrigger = useRef<HTMLButtonElement>(null);
+  const promptInput = useRef<HTMLTextAreaElement>(null);
 
   const generating = generationState.status === "generating";
+  const stopping = generating && generationState.stopping;
 
   useEffect(() => {
     // Stay expanded while a generation runs (the Stop button lives here)
     // and when one fails, so the error is visible.
     if (generationState.status !== "idle") {
-      setOpen(true);
+      onOpenChange(true);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [generationState.status]);
 
-  function setOpenPreference(next: boolean) {
-    setOpen(next);
-    try {
-      window.localStorage.setItem(PROMPT_BAR_STORAGE_KEY, next ? "1" : "0");
-    } catch {
-      // Storage can be unavailable; the in-memory state still applies.
+  useEffect(() => {
+    if (open && focusTick > 0) {
+      window.requestAnimationFrame(() => {
+        promptInput.current?.focus();
+      });
     }
-  }
+  }, [open, focusTick]);
+
+  useEffect(() => {
+    const element = promptInput.current;
+    if (element === null) {
+      return;
+    }
+    element.style.height = "auto";
+    element.style.height = `${Math.min(160, Math.max(64, element.scrollHeight))}px`;
+  }, [prompt, open]);
+
   const atCap = references.length >= maxReferences;
 
   const addReferencesRef = useRef(onAddReferences);
   addReferencesRef.current = onAddReferences;
   const blockedRef = useRef(generating);
   blockedRef.current = generating;
+  const openChangeRef = useRef(onOpenChange);
+  openChangeRef.current = onOpenChange;
 
   useEffect(() => {
     if (lorasDisabled) {
@@ -177,9 +192,20 @@ export function PromptBar({
         setLoraOpen(false);
       }
     }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setLoraOpen(false);
+        loraTrigger.current?.focus();
+      }
+    }
 
     document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [loraOpen]);
 
   useEffect(() => {
@@ -209,7 +235,7 @@ export function PromptBar({
             isSupportedImagePath(path),
           );
           if (images.length > 0) {
-            setOpen(true);
+            openChangeRef.current(true);
             addReferencesRef.current(images);
           }
         }
@@ -288,38 +314,43 @@ export function PromptBar({
   if (!open) {
     const attachmentCount = references.length + loras.length;
     return (
-      <footer className="relative z-20 shrink-0 px-3 pb-4 pt-1 sm:px-5">
-        <div className="mx-auto flex w-full max-w-6xl justify-start">
-          <button
-            type="button"
-            onClick={() => setOpenPreference(true)}
-            aria-expanded={false}
-            aria-controls="prompt-bar-panel"
-            aria-label="Open prompt bar"
-            title="Write a prompt"
-            className="relative flex size-12 items-center justify-center rounded-full border border-slate-300/80 bg-white/80 text-slate-700 shadow-[0_10px_30px_-12px_rgba(62,51,38,0.5)] backdrop-blur transition-colors hover:border-amber-500 hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+      <>
+        {dragActive && (
+          <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-canvas/70 p-6 backdrop-blur-sm">
+            <div className="rounded-[28px] border border-dashed border-amber-500 bg-amber-50/95 px-8 py-6 text-sm font-medium text-amber-950 shadow-lg">
+              Drop image to add as reference
+            </div>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => onOpenChange(true, true)}
+          aria-expanded={false}
+          aria-controls="prompt-bar-panel"
+          aria-label="Open prompt bar"
+          title="Write a prompt"
+          className="fixed bottom-4 left-4 z-20 flex size-12 items-center justify-center rounded-full border border-slate-300/80 bg-white/90 text-slate-700 shadow-[0_10px_30px_-12px_rgba(62,51,38,0.5)] backdrop-blur transition-colors hover:border-amber-500 hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 sm:bottom-5 sm:left-6"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            className="size-5"
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              className="size-5"
-            >
-              <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              <path d="M8 9h.01M12 9h.01M16 9h.01" />
-            </svg>
-            {attachmentCount > 0 && (
-              <span className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full bg-amber-600 text-[10px] font-semibold text-white">
-                {attachmentCount}
-              </span>
-            )}
-          </button>
-        </div>
-      </footer>
+            <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            <path d="M8 9h.01M12 9h.01M16 9h.01" />
+          </svg>
+          {attachmentCount > 0 && (
+            <span className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full bg-amber-600 text-[10px] font-semibold text-white">
+              {attachmentCount}
+            </span>
+          )}
+        </button>
+      </>
     );
   }
 
@@ -356,17 +387,11 @@ export function PromptBar({
                 {atCap && (
                   <span
                     id="reference-cap-help"
-                    className="text-[13px] leading-5 text-slate-500"
+                    className="text-xs tabular-nums text-slate-500"
                   >
-                    {maxReferences === 1
-                      ? "One reference maximum. Remove it to add a different one."
-                      : `Up to ${maxReferences} references. Remove one to add another.`}
+                    {references.length} / {maxReferences} — remove to swap
                   </span>
                 )}
-                <span className="text-[13px] tabular-nums text-slate-400">
-                  {references.length} / {maxReferences}{" "}
-                  {maxReferences === 1 ? "reference" : "references"}
-                </span>
               </div>
             )}
 
@@ -386,6 +411,7 @@ export function PromptBar({
 
             <div className="group relative">
               <textarea
+                ref={promptInput}
                 value={prompt}
                 onChange={(event) => onPromptChange(event.target.value)}
                 onKeyDown={(event) => {
@@ -405,15 +431,18 @@ export function PromptBar({
                 rows={2}
                 aria-label="Image prompt"
                 placeholder="Describe the image you want to make…"
-                className="min-h-[64px] w-full resize-none rounded-2xl border border-slate-200/80 bg-white/70 px-3.5 py-3 pr-14 text-sm leading-6 text-slate-900 placeholder:text-slate-400 focus:border-amber-500/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
+                className="min-h-[64px] max-h-40 w-full resize-none overflow-y-auto rounded-2xl border border-slate-200/80 bg-white/70 px-3.5 py-3 pr-16 text-sm leading-6 text-slate-900 placeholder:text-slate-400 focus:border-amber-500/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
               />
               {prompt.length > 0 && !generating && (
                 <button
                   type="button"
-                  onClick={() => onPromptChange("")}
-                  className="absolute right-2.5 top-2.5 rounded-md px-1.5 py-0.5 text-xs text-slate-400 opacity-0 transition-opacity hover:text-slate-600 focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-amber-600 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+                  onClick={() => {
+                    onPromptChange("");
+                    promptInput.current?.focus();
+                  }}
+                  className="absolute right-2.5 top-2.5 rounded-full bg-white/90 px-2 py-0.5 text-xs font-medium text-slate-500 shadow-xs backdrop-blur-sm opacity-0 transition-opacity hover:text-slate-900 focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-amber-600 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
                 >
-                  clear
+                  Clear
                 </button>
               )}
             </div>
@@ -421,7 +450,7 @@ export function PromptBar({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setOpenPreference(false)}
+                onClick={() => onOpenChange(false)}
                 disabled={generating}
                 aria-expanded={true}
                 aria-controls="prompt-bar-panel"
@@ -453,7 +482,7 @@ export function PromptBar({
               >
                 {ASPECT_RATIOS.map((ratio) => (
                   <option key={ratio.id} value={ratio.id}>
-                    {ratio.label} · {ratio.name}
+                    {ratio.label} · {ratio.name} ({ratio.width}×{ratio.height})
                   </option>
                 ))}
               </select>
@@ -479,6 +508,7 @@ export function PromptBar({
 
               <div className="relative" ref={loraContainer}>
                 <button
+                  ref={loraTrigger}
                   type="button"
                   disabled={generating || lorasDisabled}
                   aria-expanded={loraOpen}
@@ -492,7 +522,7 @@ export function PromptBar({
                 >
                   + LoRA
                   {loras.length > 0 && (
-                    <span className="rounded-full bg-slate-900 px-1.5 py-0.5 text-[13px] leading-none text-white">
+                    <span className="rounded-full bg-slate-900 px-1.5 py-0.5 text-[11px] leading-none text-white">
                       {loras.length}
                     </span>
                   )}
@@ -586,7 +616,17 @@ export function PromptBar({
                 )}
               </div>
 
-              <div className="ml-auto flex items-center gap-3">
+              {activeBinName !== null && (
+                <span
+                  title={`New images will be saved in "${activeBinName}".`}
+                  className="inline-flex h-9 max-w-44 items-center gap-1 rounded-full bg-amber-50/90 px-3 text-xs font-medium text-amber-900"
+                >
+                  <span aria-hidden="true" className="text-amber-600">→</span>
+                  <span className="truncate">{activeBinName}</span>
+                </span>
+              )}
+
+              <div className="ml-auto flex items-center gap-2.5">
                 <button
                   type="button"
                   disabled={generating || atCap}
@@ -597,7 +637,7 @@ export function PromptBar({
                       ? "Reference limit reached. Remove one to add another."
                       : "Add reference images"
                   }
-                  className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-dashed border-slate-300 bg-white/50 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-amber-600 hover:bg-white hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-dashed border-slate-300 bg-white/50 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-amber-600 hover:bg-white hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span aria-hidden="true" className="text-sm leading-none">
                     +
@@ -607,9 +647,10 @@ export function PromptBar({
                 {generating && (
                   <button
                     type="button"
+                    disabled={stopping}
                     onClick={onStop}
                     title="Stop the current generation"
-                    className="inline-flex h-10 items-center gap-1.5 rounded-full border border-red-300/80 bg-white/70 px-4 text-sm font-medium text-red-700 transition-colors hover:border-red-400 hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                    className="inline-flex h-10 items-center gap-1.5 rounded-full border border-red-300/80 bg-white/70 px-4 text-sm font-medium text-red-700 transition-colors hover:border-red-400 hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <svg
                       viewBox="0 0 24 24"
@@ -619,7 +660,7 @@ export function PromptBar({
                     >
                       <rect x="6" y="6" width="12" height="12" rx="2" />
                     </svg>
-                    Stop
+                    {stopping ? "Stopping…" : "Stop"}
                   </button>
                 )}
                 <button

@@ -1,7 +1,7 @@
 import type { EngineStatus } from "../lib/generation";
 
 interface EnginePill {
-  label: "Warm" | "Idle" | "Sleeping" | "External";
+  label: "Starting…" | "Generating…" | "Warm" | "Idle" | "Sleeping" | "External";
   description: string;
   dot: string;
   pulse: boolean;
@@ -17,12 +17,19 @@ function engineLabel(status: EngineStatus | null): EnginePill {
     };
   }
 
-  if (status.starting || status.generating) {
+  if (status.starting) {
     return {
-      label: "Warm",
-      description: status.starting
-        ? "The engine is starting and loading its model."
-        : "The engine is actively generating an image.",
+      label: "Starting…",
+      description: "The engine is starting and loading its model.",
+      dot: "bg-amber-600",
+      pulse: true,
+    };
+  }
+
+  if (status.generating) {
+    return {
+      label: "Generating…",
+      description: "The engine is actively generating an image.",
       dot: "bg-amber-600",
       pulse: true,
     };
@@ -49,6 +56,7 @@ function engineLabel(status: EngineStatus | null): EnginePill {
 export function StudioHeader({
   binsLocked,
   bucketsOpen,
+  hasActiveBucket,
   engineStatus,
   engineBusy,
   externalEndpoint,
@@ -59,6 +67,7 @@ export function StudioHeader({
 }: {
   binsLocked: boolean;
   bucketsOpen: boolean;
+  hasActiveBucket: boolean;
   engineStatus: EngineStatus | null;
   engineBusy: boolean;
   externalEndpoint: boolean;
@@ -103,7 +112,7 @@ export function StudioHeader({
             type="button"
             disabled={binsLocked}
             onClick={onNewBin}
-            className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:bg-white hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span aria-hidden="true">+</span> New Bucket
           </button>
@@ -112,41 +121,48 @@ export function StudioHeader({
             aria-expanded={bucketsOpen}
             aria-controls="bucket-bar"
             onClick={onToggleBuckets}
-            className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+              bucketsOpen || hasActiveBucket
+                ? "border-amber-400/80 bg-amber-50/80 text-amber-950 hover:border-amber-500"
+                : "border-slate-300/80 bg-white/70 text-slate-600 hover:border-slate-400 hover:bg-white hover:text-slate-900"
+            }`}
           >
             {bucketsOpen ? "Hide Buckets" : "View Buckets"}
+            {!bucketsOpen && hasActiveBucket && (
+              <span
+                aria-hidden="true"
+                className="size-1.5 rounded-full bg-amber-600"
+              />
+            )}
           </button>
         </div>
 
         <div className="ml-auto flex items-center gap-2">
           <div
-            className="flex items-center gap-2"
+            className="inline-flex h-9 items-center gap-2 rounded-full border border-slate-300/70 bg-white/70 px-3 text-xs"
             title={engine.description}
           >
             <span
               aria-hidden="true"
-              className={`size-2 rounded-full ${engine.dot} ${
+              className={`size-2 shrink-0 rounded-full ${engine.dot} ${
                 engine.pulse ? "animate-pulse motion-reduce:animate-none" : ""
               }`}
             />
-            <span className="text-[13px] font-medium text-slate-600">
-              {engine.label}
-            </span>
-            <button
-              type="button"
-              disabled={!engineRunning || engineBusy}
-              onClick={onFreeVram}
-              title={
-                externalEndpoint
-                  ? "The custom endpoint manages its own engine."
-                  : engineRunning
-                  ? "Stop the engine and release its VRAM now"
-                  : "The engine is already sleeping."
-              }
-              className="rounded-full bg-white/85 px-2.5 py-1 text-[13px] font-medium text-slate-700 shadow-sm transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {engineBusy ? "Freeing…" : "Free VRAM"}
-            </button>
+            <span className="font-medium text-slate-600">{engine.label}</span>
+            {engineRunning && (
+              <>
+                <span aria-hidden="true" className="h-3.5 w-px bg-slate-300/80" />
+                <button
+                  type="button"
+                  disabled={engineBusy}
+                  onClick={onFreeVram}
+                  title="Stop the engine and release its VRAM now"
+                  className="-mr-1 rounded-full px-2 py-0.5 font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {engineBusy ? "Freeing…" : "Free VRAM"}
+                </button>
+              </>
+            )}
           </div>
 
           <button

@@ -14,6 +14,7 @@ import { GENERATION_DRAG_TYPE, joinPath } from "../lib/studio";
 import {
   deleteGeneration,
   ensureGenerationThumbnail,
+  updateGeneration,
   type Bin,
   type Generation,
 } from "../lib/workspace";
@@ -130,6 +131,7 @@ function GalleryCard({
   const filePath = joinPath(workspacePath, generation.filename);
   const fullSrc = convertFileSrc(filePath);
   const [thumbnailSrc, setThumbnailSrc] = useState<string | null>(null);
+  const [thumbFailed, setThumbFailed] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">(
     "idle",
@@ -146,6 +148,8 @@ function GalleryCard({
 
   useEffect(() => {
     let alive = true;
+    setThumbnailSrc(null);
+    setThumbFailed(false);
     ensureGenerationThumbnail(generation.filename)
       .then((relative) => {
         if (alive) {
@@ -153,12 +157,17 @@ function GalleryCard({
         }
       })
       .catch(() => {
-        // Thumbnails are an optimization; the full PNG remains the fallback.
+        // Thumbnails are an optimization; fall back to the full PNG if unavailable.
+        if (alive) {
+          setThumbFailed(true);
+        }
       });
     return () => {
       alive = false;
     };
   }, [generation.filename, workspacePath]);
+
+  const displaySrc = thumbnailSrc ?? (thumbFailed ? fullSrc : null);
 
   const imageHeight =
     columnWidth > 0 && generation.width > 0
@@ -222,19 +231,29 @@ function GalleryCard({
               ? `${selected ? "Deselect" : "Select"} image: ${preview}`
               : `Open image: ${preview}`
           }
-          className="checkerboard block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600"
+          style={{ aspectRatio: `${generation.width} / ${generation.height}` }}
+          className={`${
+            generation.isRgba ? "checkerboard" : "bg-slate-100/80"
+          } block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600`}
         >
-          <img
-            src={thumbnailSrc ?? fullSrc}
-            alt={generation.prompt}
-            width={generation.width}
-            height={generation.height}
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            onError={() => setThumbnailSrc(null)}
-            className="block h-auto w-full transition-transform duration-500 ease-out group-hover:scale-[1.025] motion-reduce:transition-none"
-          />
+          {displaySrc !== null && (
+            <img
+              src={displaySrc}
+              alt={generation.prompt}
+              width={generation.width}
+              height={generation.height}
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              onError={() => {
+                if (thumbnailSrc !== null) {
+                  setThumbnailSrc(null);
+                  setThumbFailed(true);
+                }
+              }}
+              className="block h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.025] motion-reduce:transition-none"
+            />
+          )}
         </button>
 
         <label
@@ -438,10 +457,14 @@ export function Gallery({
   onReusePrompt,
   onUseReference,
   onBrushEdit,
+  onShowAllImages,
+  onOrderedChange,
   actionsDisabled,
   brushDisabled,
   referenceLimitReached,
+  activeBinId,
   activeBinName,
+  lastGeneratedTick,
 }: {
   generations: Generation[];
   bins: Bin[];
@@ -454,13 +477,18 @@ export function Gallery({
   onReusePrompt: (generation: Generation) => void;
   onUseReference: (generation: Generation) => void;
   onBrushEdit: (generation: Generation) => void;
+  onShowAllImages: () => void;
+  onOrderedChange?: (ordered: Generation[]) => void;
   actionsDisabled: boolean;
   brushDisabled: boolean;
   referenceLimitReached: boolean;
+  activeBinId: number | null;
   activeBinName: string | null;
+  lastGeneratedTick: number;
 }) {
   const gridRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
   const [columnCount, setColumnCount] = useState(2);
   const [columnWidth, setColumnWidth] = useState(0);
   const [page, setPage] = useState(1);
@@ -473,6 +501,9 @@ export function Gallery({
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<number>>(
     new Set<number>(),
   );
+  const [movingSelected, setMovingSelected] = useState(false);
+  const [moveTarget, setMoveTarget] = useState("");
+  const [moveFailure, setMoveFailure] = useState<CommandFailure | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [deleting, setDeleting] = useState(false);
@@ -482,12 +513,13 @@ export function Gallery({
 
   useEffect(() => {
     setPage(1);
-  }, [activeBinName, sort]);
+  }, [activeBinId, sort]);
 
   useEffect(() => {
     setSelectedIds(new Set<number>());
     setConfirmOpen(false);
-  }, [activeBinName]);
+    setMoveFailure(null);
+  }, [activeBinId]);
 
   useEffect(() => {
     setSelectedIds((current) => {
@@ -512,6 +544,32 @@ export function Gallery({
   );
   const pageStart = (page - 1) * GALLERY_PAGE_SIZE;
   const pageItems = ordered.slice(pageStart, pageStart + GALLERY_PAGE_SIZE);
+  const allPageSelected =
+    pageItems.length > 0 && pageItems.every((item) => selectedIds.has(item.id));
+
+  useEffect(() => {
+    onOrderedChange?.(ordered);
+  }, [ordered, onOrderedChange]);
+
+  useEffect(() => {
+    if (lastGeneratedTick === 0) {
+      return;
+    }
+    const targetPage = sort === "oldest" ? totalPages : 1;
+    setPage(targetPage);
+    window.requestAnimationFrame(() => {
+      const reduceMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+      const anchor = sort === "oldest" ? bottomRef.current : topRef.current;
+      anchor?.scrollIntoView({
+        block: sort === "oldest" ? "end" : "start",
+        behavior: reduceMotion ? "auto" : "smooth",
+      });
+    });
+    // Only jump when a new generation completes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastGeneratedTick]);
 
   useEffect(() => {
     // Deletions or a new sort can shrink the page count below the current page.
@@ -568,6 +626,46 @@ export function Gallery({
     }));
     event.dataTransfer.setData(GENERATION_DRAG_TYPE, JSON.stringify(payload));
     event.dataTransfer.effectAllowed = "move";
+  }
+
+  function toggleSelectPage() {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (allPageSelected) {
+        for (const item of pageItems) {
+          next.delete(item.id);
+        }
+      } else {
+        for (const item of pageItems) {
+          next.add(item.id);
+        }
+      }
+      return next;
+    });
+  }
+
+  async function moveSelectedToBucket(value: string) {
+    if (value === "" || selectedIds.size === 0 || movingSelected) {
+      return;
+    }
+    const targetBinId = value === "unfiled" ? null : Number(value);
+    setMovingSelected(true);
+    setMoveTarget("");
+    setMoveFailure(null);
+    let moved = 0;
+    for (const id of [...selectedIds]) {
+      try {
+        await updateGeneration(id, { binId: targetBinId });
+        moved += 1;
+      } catch (error: unknown) {
+        setMoveFailure(describeCommandFailure(error));
+      }
+    }
+    setMovingSelected(false);
+    if (moved > 0) {
+      setSelectedIds(new Set<number>());
+      onChanged();
+    }
   }
 
   async function deleteSelected() {
@@ -662,9 +760,19 @@ export function Gallery({
               : "This bucket is still empty."}
           </h2>
           <p className="mt-3 max-w-md text-sm leading-6 text-slate-600">
-            Click the chat bubble below to write a prompt, then press Generate.
-            Your PNGs will land here, ready to reuse, reference, or brush-edit.
+            {activeBinId === null
+              ? "Write a prompt below, then press Generate. Your PNGs will land here, ready to reuse, reference, or brush-edit."
+              : "Generate an image while this bucket is open, or move existing images here from All images."}
           </p>
+          {activeBinId !== null && (
+            <button
+              type="button"
+              onClick={onShowAllImages}
+              className="mt-5 inline-flex items-center justify-center rounded-full border border-slate-300/80 bg-white/80 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            >
+              Show all images
+            </button>
+          )}
         </div>
       </div>
     );
@@ -682,10 +790,34 @@ export function Gallery({
           </h2>
         </div>
         {selectionActive ? (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             <span className="text-[13px] tabular-nums text-slate-500">
               {selectedIds.size} selected
             </span>
+            <button
+              type="button"
+              onClick={toggleSelectPage}
+              className="rounded-full px-2.5 py-1 text-xs font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            >
+              {allPageSelected ? "Deselect page" : "Select page"}
+            </button>
+            <select
+              aria-label="Move selected images to bucket"
+              value={moveTarget}
+              disabled={actionsDisabled || movingSelected}
+              onChange={(event) => void moveSelectedToBucket(event.target.value)}
+              className="h-8 rounded-full border border-slate-300/80 bg-white/80 px-3 text-xs font-medium text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+            >
+              <option value="">
+                {movingSelected ? "Moving…" : "Move to…"}
+              </option>
+              <option value="unfiled">Remove from bucket</option>
+              {bins.map((bin) => (
+                <option key={bin.id} value={String(bin.id)}>
+                  {bin.name}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               onClick={() => setSelectedIds(new Set<number>())}
@@ -781,6 +913,11 @@ export function Gallery({
           </div>
         )}
       </div>
+      {moveFailure !== null && (
+        <div className="mb-3">
+          <InlineError failure={moveFailure} />
+        </div>
+      )}
       <div
         ref={gridRef}
         className="grid gap-3"
@@ -893,6 +1030,7 @@ export function Gallery({
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
+                autoFocus
                 disabled={deleting}
                 onClick={() => setConfirmOpen(false)}
                 className="rounded-full border border-slate-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
@@ -915,6 +1053,7 @@ export function Gallery({
           </div>
         </Modal>
       )}
+      <div ref={bottomRef} />
     </div>
   );
 }

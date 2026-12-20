@@ -38,13 +38,13 @@ Each file is pinned by repository, revision, size, and SHA-256 hash in `src-taur
 ## Features
 
 - First-run onboarding walks through the hardware check, workspace and models folder setup, a resumable SHA-256-verified download, and a small load-and-generate smoke test before marking the app ready.
-- Text-to-image generation, single-reference editing, transparent PNG output, LoRA attachments, and a focused Brush/Mask editor that saves edits as linked child images.
-- A masonry gallery with image metadata. It shows 36 images per page (6 x 6) with Prev and Next controls below the grid. You can switch thumbnail size (small, medium, large) and sort order (newest or oldest first), and Pebble remembers your choice.
+- Text-to-image generation, single-reference editing, transparent PNG output, LoRA attachments, and a focused Brush/Mask editor (with a scaled brush cursor, undo, keyboard shortcuts, and a Stop button) that saves edits as linked child images.
+- A masonry gallery with image metadata. It shows 36 images per page (6 x 6) with Prev and Next controls below the grid. You can switch thumbnail size (small, medium, large) and sort order (newest or oldest first), and Pebble remembers your choice. Multi-select lets you select the page, move images to a bucket, or delete them in bulk.
 - Project buckets via the View Buckets bar under the header. Click a bucket to filter, or drag one image or a whole selection onto a bucket to file it. Drop onto All images to pull it back out. Cards show their bucket name at rest.
-- Quick actions in the gallery and lightbox to copy the PNG to your clipboard, reuse a prompt, add an image as a reference, or jump into brush editing.
-- A collapsible prompt bar that shrinks to a single chat button when you want more room for the gallery. Click to expand it, and it opens on its own while a generation runs. A Stop button next to Generate cancels an active run.
+- Quick actions in the gallery and lightbox to copy the PNG, prompt, or seed, browse previous/next images with arrow keys, jump back to a brush edit's parent image, reuse a prompt, add an image as a reference, or jump into brush editing.
+- A collapsible prompt bar that shrinks to a floating chat button when you want more room for the gallery. It starts expanded on first launch, remembers your choice, opens automatically when a generation runs or you reuse a prompt, and includes a Stop button next to Generate.
 - Automatic memory management for `sd-server`. It starts lazily on your first generation, keeps the text encoder on the CPU, caps VRAM to keep your desktop usable, shuts down after five minutes idle, responds to the Free VRAM pill in the header, and closes when you quit the app.
-- Hidden Advanced settings for a manual VRAM cap override or a custom local `sd-server` endpoint (details below).
+- Settings shows your workspace and models paths with quick buttons to open either folder, lets you rename or delete buckets, and hides Advanced settings for a manual VRAM cap override or a custom local `sd-server` endpoint (details below).
 
 ## Measured baseline
 

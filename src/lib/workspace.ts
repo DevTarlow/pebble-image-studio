@@ -89,6 +89,10 @@ export async function openWorkspaceFolder(): Promise<void> {
   return invoke<void>("open_workspace_folder");
 }
 
+export async function openModelsFolder(): Promise<void> {
+  return invoke<void>("open_models_folder");
+}
+
 export async function setModelsFolder(path: string): Promise<WorkspaceSnapshot> {
   return invoke<WorkspaceSnapshot>("set_models_folder", { path });
 }

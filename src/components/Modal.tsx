@@ -1,15 +1,22 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
+export type ModalCloseBehavior = "any" | "closerequest" | "none";
+
 export function Modal({
   title,
   subtitle,
   onClose,
+  onRequestClose,
+  closedBy = "any",
   children,
   width = "max-w-2xl",
 }: {
   title: string;
   subtitle?: string;
   onClose: () => void;
+  /** Return false to keep the dialog open (e.g. unsaved changes or active work). */
+  onRequestClose?: () => boolean;
+  closedBy?: ModalCloseBehavior;
   children: ReactNode;
   width?: string;
 }) {
@@ -17,6 +24,21 @@ export function Modal({
   const titleId = useId();
   const close = useRef(onClose);
   close.current = onClose;
+  const requestClose = useRef(onRequestClose);
+  requestClose.current = onRequestClose;
+  const closedByRef = useRef(closedBy);
+  closedByRef.current = closedBy;
+
+  function attemptClose() {
+    const element = dialog.current;
+    if (element === null) {
+      return;
+    }
+    if (requestClose.current !== undefined && !requestClose.current()) {
+      return;
+    }
+    element.close();
+  }
 
   useEffect(() => {
     const element = dialog.current;
@@ -27,7 +49,7 @@ export function Modal({
       element.showModal();
     }
 
-// close() queues the close event as a task instead of firing it
+    // close() queues the close event as a task instead of firing it
     // synchronously, so an event queued by a previous effect cleanup can
     // fire after a StrictMode re-setup reopened the dialog and re-attached
     // this listener. Only treat the event as a real close when the dialog
@@ -36,13 +58,26 @@ export function Modal({
       if (element.open) {
         return;
       }
+      element.returnValue = "";
       close.current();
     };
+    const handleCancel = (event: Event) => {
+      if (closedByRef.current === "none") {
+        event.preventDefault();
+        requestClose.current?.();
+        return;
+      }
+      if (requestClose.current !== undefined && !requestClose.current()) {
+        event.preventDefault();
+      }
+    };
     element.addEventListener("close", handleClose);
+    element.addEventListener("cancel", handleCancel);
 
-    // Light dismiss: a press and a release both outside the dialog bounds.
+    // Light dismiss fallback when the browser does not support <dialog closedby>.
     // Test pointer position rather than event.target, because the dialog
     // itself is the target for backdrop clicks and its own padding.
+    const supportsClosedBy = "closedBy" in HTMLDialogElement.prototype;
     let pressedOutside = false;
     const isOutside = (event: PointerEvent) => {
       const rect = element.getBoundingClientRect();
@@ -57,30 +92,46 @@ export function Modal({
       pressedOutside = isOutside(event);
     };
     const onPointerUp = (event: PointerEvent) => {
-      if (pressedOutside && isOutside(event)) {
+      if (
+        closedByRef.current === "any" &&
+        pressedOutside &&
+        isOutside(event)
+      ) {
+        if (requestClose.current !== undefined && !requestClose.current()) {
+          return;
+        }
         element.close();
       }
     };
-    element.addEventListener("pointerdown", onPointerDown);
-    element.addEventListener("pointerup", onPointerUp);
+
+    if (!supportsClosedBy) {
+      element.addEventListener("pointerdown", onPointerDown);
+      element.addEventListener("pointerup", onPointerUp);
+    }
 
     return () => {
       element.removeEventListener("close", handleClose);
-      element.removeEventListener("pointerdown", onPointerDown);
-      element.removeEventListener("pointerup", onPointerUp);
+      element.removeEventListener("cancel", handleCancel);
+      if (!supportsClosedBy) {
+        element.removeEventListener("pointerdown", onPointerDown);
+        element.removeEventListener("pointerup", onPointerUp);
+      }
       if (element.open) {
         element.close();
       }
     };
   }, []);
 
+  const dialogAttrs = { closedby: closedBy } as Record<string, string>;
+
   return (
     <dialog
       ref={dialog}
       aria-labelledby={titleId}
       className={`modal-panel w-full ${width} p-3 sm:p-5`}
+      {...dialogAttrs}
     >
-{/* The height cap uses viewport units, not a percentage: the dialog's
+      {/* The height cap uses viewport units, not a percentage: the dialog's
           height is fit-content, and WebKit resolves a percentage max-height
           against that indefinite height as zero, collapsing the panel to its
           borders. The caps mirror the dialog's p-3 / sm:p-5 padding. */}
@@ -101,7 +152,7 @@ export function Modal({
           </div>
           <button
             type="button"
-            onClick={() => dialog.current?.close()}
+            onClick={attemptClose}
             aria-label="Close"
             className="flex size-9 shrink-0 items-center justify-center rounded-full border border-slate-300/70 bg-white/70 text-slate-500 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
           >

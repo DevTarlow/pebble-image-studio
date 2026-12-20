@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -8,14 +9,17 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 
 import type { ImageGenerationState } from "../hooks/useImageGeneration";
 import type { GenerateImageInput } from "../lib/generation";
-import {
-  joinPath,
-} from "../lib/studio";
+import { joinPath } from "../lib/studio";
 import type { Generation } from "../lib/workspace";
 import { GenerationStatus } from "./GenerationStatus";
 import { Modal } from "./Modal";
 
 type Point = { x: number; y: number };
+type HistorySnapshot = { overlay: ImageData; mask: ImageData };
+
+const MAX_UNDO_STEPS = 15;
+const MIN_BRUSH_SIZE = 8;
+const MAX_BRUSH_SIZE = 200;
 
 function paintSegment(
   context: CanvasRenderingContext2D,
@@ -44,36 +48,65 @@ function paintSegment(
   context.restore();
 }
 
+function maskHasPaintedPixels(canvas: HTMLCanvasElement | null): boolean {
+  if (canvas === null || canvas.width === 0 || canvas.height === 0) {
+    return false;
+  }
+  const context = canvas.getContext("2d");
+  if (context === null) {
+    return false;
+  }
+  const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+  for (let index = 0; index < data.length; index += 4) {
+    if (data[index]! > 16) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function BrushEditModal({
   source,
   workspacePath,
   generationState,
   generate,
+  onStop,
   onClose,
-  onGenerated,
 }: {
   source: Generation;
   workspacePath: string;
   generationState: ImageGenerationState;
   generate: (input: GenerateImageInput) => Promise<Generation | null>;
+  onStop: () => void;
   onClose: () => void;
-  onGenerated: (generation: Generation) => void;
 }) {
   const [ready, setReady] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const [tool, setTool] = useState<"brush" | "eraser">("brush");
   const [brushSize, setBrushSize] = useState(48);
   const [hasMask, setHasMask] = useState(false);
+  const [canUndo, setCanUndo] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [canvasFailure, setCanvasFailure] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [cursor, setCursor] = useState<{
+    x: number;
+    y: number;
+    diameter: number;
+  } | null>(null);
   const image = useRef<HTMLImageElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
   const mask = useRef<HTMLCanvasElement | null>(null);
+  const history = useRef<HistorySnapshot[]>([]);
+  const preparedKey = useRef<string | null>(null);
   const drawing = useRef(false);
   const lastPoint = useRef<Point | null>(null);
+  const mounted = useRef(true);
 
   const generating = generationState.status === "generating";
+  const stopping = generating && generationState.stopping;
   const sourcePath = joinPath(workspacePath, source.filename);
+  const hasUnsavedWork = hasMask || instruction.trim().length > 0;
   const canGenerate =
     ready &&
     canvasFailure === null &&
@@ -81,7 +114,14 @@ export function BrushEditModal({
     instruction.trim().length > 0 &&
     !generating;
 
-  function prepareCanvas() {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const prepareCanvas = useCallback(() => {
     const element = image.current;
     const top = overlay.current;
     if (!element || !top || element.naturalWidth === 0) {
@@ -90,6 +130,12 @@ export function BrushEditModal({
 
     const width = element.naturalWidth;
     const height = element.naturalHeight;
+    const nextKey = `${source.id}:${source.filename}:${width}x${height}`;
+    if (preparedKey.current === nextKey) {
+      return;
+    }
+    preparedKey.current = nextKey;
+
     top.width = width;
     top.height = height;
     top.getContext("2d")?.clearRect(0, 0, width, height);
@@ -104,23 +150,140 @@ export function BrushEditModal({
       maskContext.fillRect(0, 0, width, height);
     }
     mask.current = nextMask;
+    history.current = [];
     drawing.current = false;
     lastPoint.current = null;
     setHasMask(false);
+    setCanUndo(false);
     setCanvasFailure(
       maskContext === null || top.getContext("2d") === null
         ? "This device couldn't create the painting canvas."
         : null,
     );
     setReady(true);
-  }
+  }, [source.id, source.filename]);
 
   useEffect(() => {
     const element = image.current;
     if (element?.complete && element.naturalWidth > 0) {
       prepareCanvas();
     }
-  }, [source.filename]);
+  }, [prepareCanvas]);
+
+  const undo = useCallback(() => {
+    if (generating || drawing.current) {
+      return;
+    }
+    const previous = history.current.pop();
+    if (previous === undefined) {
+      return;
+    }
+    const top = overlay.current;
+    const maskCanvas = mask.current;
+    top?.getContext("2d")?.putImageData(previous.overlay, 0, 0);
+    maskCanvas?.getContext("2d")?.putImageData(previous.mask, 0, 0);
+    setCanUndo(history.current.length > 0);
+    setHasMask(maskHasPaintedPixels(maskCanvas));
+  }, [generating]);
+
+  const submit = useCallback(async () => {
+    if (!canGenerate) {
+      return;
+    }
+    const maskCanvas = mask.current;
+    if (maskCanvas === null) {
+      setCanvasFailure("The mask could not be captured. Clear and paint again.");
+      return;
+    }
+
+    let maskImage: string;
+    try {
+      maskImage = maskCanvas.toDataURL("image/png");
+    } catch {
+      setCanvasFailure("The mask could not be captured. Try painting it again.");
+      return;
+    }
+
+    await generate({
+      prompt: instruction.trim(),
+      width: source.width,
+      height: source.height,
+      isRgba: source.isRgba,
+      binId: source.binId,
+      parentId: source.id,
+      initImagePath: sourcePath,
+      maskImage,
+      referencePaths: [],
+      loras: [],
+    });
+  }, [canGenerate, generate, instruction, source, sourcePath]);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      const inTextInput =
+        target !== null &&
+        (target.tagName === "TEXTAREA" ||
+          target.tagName === "INPUT" ||
+          target.isContentEditable);
+
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+        if (canGenerate) {
+          event.preventDefault();
+          void submit();
+        }
+        return;
+      }
+      if (inTextInput || generating) {
+        return;
+      }
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === "z" &&
+        !event.shiftKey
+      ) {
+        if (history.current.length > 0) {
+          event.preventDefault();
+          undo();
+        }
+        return;
+      }
+      if (event.key === "b" || event.key === "B") {
+        setTool("brush");
+      } else if (event.key === "e" || event.key === "E") {
+        setTool("eraser");
+      } else if (event.key === "[") {
+        setBrushSize((current) => Math.max(MIN_BRUSH_SIZE, current - 8));
+      } else if (event.key === "]") {
+        setBrushSize((current) => Math.min(MAX_BRUSH_SIZE, current + 8));
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canGenerate, generating, submit, undo]);
+
+  function pushSnapshot() {
+    const top = overlay.current;
+    const maskCanvas = mask.current;
+    const topContext = top?.getContext("2d") ?? null;
+    const maskContext = maskCanvas?.getContext("2d") ?? null;
+    if (
+      top === null ||
+      maskCanvas === null ||
+      topContext === null ||
+      maskContext === null
+    ) {
+      return;
+    }
+    history.current.push({
+      overlay: topContext.getImageData(0, 0, top.width, top.height),
+      mask: maskContext.getImageData(0, 0, maskCanvas.width, maskCanvas.height),
+    });
+    if (history.current.length > MAX_UNDO_STEPS) {
+      history.current.shift();
+    }
+    setCanUndo(true);
+  }
 
   function location(event: ReactPointerEvent<HTMLCanvasElement>): Point {
     const element = event.currentTarget;
@@ -129,6 +292,21 @@ export function BrushEditModal({
       x: ((event.clientX - bounds.left) / bounds.width) * element.width,
       y: ((event.clientY - bounds.top) / bounds.height) * element.height,
     };
+  }
+
+  function updateCursor(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const element = event.currentTarget;
+    const bounds = element.getBoundingClientRect();
+    if (bounds.width === 0 || element.width === 0) {
+      setCursor(null);
+      return;
+    }
+    const scale = bounds.width / element.width;
+    setCursor({
+      x: event.clientX - bounds.left,
+      y: event.clientY - bounds.top,
+      diameter: Math.max(4, brushSize * scale),
+    });
   }
 
   function draw(from: Point, to: Point) {
@@ -186,9 +364,11 @@ export function BrushEditModal({
     }
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
+    pushSnapshot();
     const point = location(event);
     drawing.current = true;
     lastPoint.current = point;
+    updateCursor(event);
     draw(point, point);
     if (tool === "brush") {
       setHasMask(true);
@@ -196,6 +376,7 @@ export function BrushEditModal({
   }
 
   function onPointerMove(event: ReactPointerEvent<HTMLCanvasElement>) {
+    updateCursor(event);
     if (!drawing.current) {
       return;
     }
@@ -206,14 +387,21 @@ export function BrushEditModal({
   }
 
   function finishStroke() {
+    if (!drawing.current) {
+      return;
+    }
     drawing.current = false;
     lastPoint.current = null;
+    if (mounted.current) {
+      setHasMask(maskHasPaintedPixels(mask.current));
+    }
   }
 
   function clearMask() {
-    if (drawing.current) {
+    if (drawing.current || generating) {
       return;
     }
+    pushSnapshot();
     const top = overlay.current;
     if (top !== null) {
       top.getContext("2d")?.clearRect(0, 0, top.width, top.height);
@@ -231,39 +419,15 @@ export function BrushEditModal({
     setCanvasFailure(null);
   }
 
-  async function submit() {
-    if (!canGenerate) {
-      return;
+  function handleRequestClose(): boolean {
+    if (generating) {
+      return false;
     }
-    const maskCanvas = mask.current;
-    if (maskCanvas === null) {
-      setCanvasFailure("The mask could not be captured. Clear and paint again.");
-      return;
+    if (hasUnsavedWork && !confirmDiscard) {
+      setConfirmDiscard(true);
+      return false;
     }
-
-    let maskImage: string;
-    try {
-      maskImage = maskCanvas.toDataURL("image/png");
-    } catch {
-      setCanvasFailure("The mask could not be captured. Try painting it again.");
-      return;
-    }
-
-    const result = await generate({
-      prompt: instruction.trim(),
-      width: source.width,
-      height: source.height,
-      isRgba: source.isRgba,
-      binId: source.binId,
-      parentId: source.id,
-      initImagePath: sourcePath,
-      maskImage,
-      referencePaths: [],
-      loras: [],
-    });
-    if (result !== null) {
-      onGenerated(result);
-    }
+    return true;
   }
 
   return (
@@ -271,8 +435,38 @@ export function BrushEditModal({
       title="Brush Edit"
       subtitle="Paint the area you want to change, then describe the edit."
       onClose={onClose}
+      onRequestClose={handleRequestClose}
+      closedBy={generating || hasUnsavedWork ? "none" : "any"}
       width="max-w-5xl"
     >
+      {confirmDiscard && !generating && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200/80 bg-amber-50/90 px-5 py-3 text-xs text-amber-950 sm:px-6"
+        >
+          <p className="font-medium">
+            Discard your painted mask and edit instruction?
+          </p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-full border border-red-300 bg-white px-3 py-1.5 font-medium text-red-700 transition-colors hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setConfirmDiscard(false)}
+              className="rounded-full bg-slate-900 px-3 py-1.5 font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            >
+              Keep editing
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="grid md:grid-cols-[minmax(0,1fr)_19rem]">
         <div className="flex flex-col gap-3 p-4 sm:p-5">
           <div className="flex flex-wrap items-center gap-2">
@@ -285,6 +479,7 @@ export function BrushEditModal({
                 type="button"
                 disabled={generating || !ready}
                 aria-pressed={tool === "brush"}
+                title="Brush (B)"
                 onClick={() => setTool("brush")}
                 className={`h-8 rounded-full px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 ${
                   tool === "brush"
@@ -298,6 +493,7 @@ export function BrushEditModal({
                 type="button"
                 disabled={generating || !ready}
                 aria-pressed={tool === "eraser"}
+                title="Eraser (E)"
                 onClick={() => setTool("eraser")}
                 className={`h-8 rounded-full px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 ${
                   tool === "eraser"
@@ -309,12 +505,15 @@ export function BrushEditModal({
               </button>
             </div>
 
-            <label className="flex h-9 items-center gap-2 rounded-full border border-slate-300/80 bg-white/60 px-3 text-xs text-slate-500">
+            <label
+              title="Brush size ([ and ] keys)"
+              className="flex h-9 items-center gap-2 rounded-full border border-slate-300/80 bg-white/60 px-3 text-xs text-slate-500"
+            >
               Size
               <input
                 type="range"
-                min={8}
-                max={200}
+                min={MIN_BRUSH_SIZE}
+                max={MAX_BRUSH_SIZE}
                 step={2}
                 value={brushSize}
                 disabled={generating || !ready}
@@ -325,6 +524,16 @@ export function BrushEditModal({
                 {brushSize}px
               </span>
             </label>
+
+            <button
+              type="button"
+              disabled={generating || !canUndo}
+              onClick={undo}
+              title="Undo last stroke (Ctrl/Cmd+Z)"
+              className="h-9 rounded-full border border-slate-300/80 bg-white/60 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-40"
+            >
+              Undo
+            </button>
 
             <button
               type="button"
@@ -342,7 +551,11 @@ export function BrushEditModal({
                 The source PNG is missing from the workspace folder.
               </div>
             ) : (
-              <div className="checkerboard relative inline-block max-w-full overflow-hidden rounded-2xl border border-white/80 shadow-[0_18px_45px_-24px_rgba(45,34,20,0.55)]">
+              <div
+                className={`${
+                  source.isRgba ? "checkerboard" : "bg-slate-200/70"
+                } relative inline-block max-w-full overflow-hidden rounded-2xl border border-white/80 shadow-[0_18px_45px_-24px_rgba(45,34,20,0.55)]`}
+              >
                 <img
                   ref={image}
                   src={convertFileSrc(sourcePath)}
@@ -355,16 +568,41 @@ export function BrushEditModal({
                   className="block h-auto max-h-[56vh] w-auto max-w-full select-none"
                 />
                 {ready && !imageFailed && (
-                  <canvas
-                    ref={overlay}
-                    onPointerDown={onPointerDown}
-                    onPointerMove={onPointerMove}
-                    onPointerUp={finishStroke}
-                    onPointerCancel={finishStroke}
-                    onLostPointerCapture={finishStroke}
-                    aria-label="Mask painting canvas"
-                    className="absolute inset-0 h-full w-full cursor-crosshair touch-none"
-                  />
+                  <>
+                    <canvas
+                      ref={overlay}
+                      onPointerDown={onPointerDown}
+                      onPointerMove={onPointerMove}
+                      onPointerUp={finishStroke}
+                      onPointerCancel={finishStroke}
+                      onLostPointerCapture={finishStroke}
+                      onPointerLeave={() => {
+                        if (!drawing.current) {
+                          setCursor(null);
+                        }
+                      }}
+                      aria-label="Mask painting canvas"
+                      className={`absolute inset-0 h-full w-full touch-none ${
+                        generating ? "cursor-wait" : "cursor-none"
+                      }`}
+                    />
+                    {cursor !== null && !generating && (
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: `${cursor.diameter}px`,
+                          height: `${cursor.diameter}px`,
+                          left: `${cursor.x}px`,
+                          top: `${cursor.y}px`,
+                        }}
+                        className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 shadow-[0_0_0_1px_rgba(15,23,42,0.4)] ${
+                          tool === "eraser"
+                            ? "border-white bg-white/20"
+                            : "border-amber-400 bg-amber-400/20"
+                        }`}
+                      />
+                    )}
+                  </>
                 )}
               </div>
             )}
@@ -378,14 +616,21 @@ export function BrushEditModal({
 
         <aside className="flex min-w-0 flex-col gap-4 border-t border-slate-200/70 p-5 md:border-l md:border-t-0">
           <div>
+            <label
+              htmlFor="brush-edit-instruction"
+              className="text-xs font-medium text-slate-500"
+            >
+              Edit instruction
+            </label>
             <textarea
+              id="brush-edit-instruction"
+              autoFocus
               value={instruction}
               onChange={(event) => setInstruction(event.target.value)}
               disabled={generating}
               rows={5}
-              aria-label="Edit instruction"
               placeholder="e.g. Replace the painted area with tiny wildflowers."
-              className="mt-2 w-full resize-none rounded-2xl border border-slate-300/80 bg-white px-3.5 py-3 text-sm leading-6 text-slate-900 placeholder:text-slate-400 focus:border-amber-500/70 focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
+              className="mt-1.5 w-full resize-none rounded-2xl border border-slate-300/80 bg-white px-3.5 py-3 text-sm leading-6 text-slate-900 placeholder:text-slate-400 focus:border-amber-500/70 focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
             />
           </div>
 
@@ -396,11 +641,32 @@ export function BrushEditModal({
                 ? "Mask ready. The rest of the image is preserved."
                 : "Paint with the brush to create the mask."}
             </p>
+            <p className="mt-1.5 text-[11px] text-slate-400">
+              Shortcuts: B brush · E eraser · [ ] size · Ctrl+Z undo
+            </p>
           </div>
 
           <GenerationStatus state={generationState} />
 
-          <div className="mt-auto">
+          <div className="mt-auto flex flex-col gap-2">
+            {generating && (
+              <button
+                type="button"
+                disabled={stopping}
+                onClick={onStop}
+                className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-full border border-red-300/80 bg-white/80 px-4 text-xs font-medium text-red-700 transition-colors hover:border-red-400 hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  aria-hidden="true"
+                  className="size-3"
+                >
+                  <rect x="6" y="6" width="12" height="12" rx="2" />
+                </svg>
+                {stopping ? "Stopping…" : "Stop"}
+              </button>
+            )}
             <button
               type="button"
               disabled={!canGenerate}
@@ -410,7 +676,7 @@ export function BrushEditModal({
               {generating ? "Generating…" : "Generate edit"}
             </button>
             {!generating && !canGenerate && (
-              <p className="mt-2 text-center text-xs leading-4 text-slate-400">
+              <p className="mt-1 text-center text-xs leading-4 text-slate-400">
                 {!hasMask
                   ? "Paint an area first."
                   : instruction.trim().length === 0
