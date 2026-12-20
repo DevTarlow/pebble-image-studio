@@ -270,6 +270,7 @@ function StudioWorkspace({
         activeBinName={activeBinName}
         prompt={prompt}
         onPromptChange={setPrompt}
+        recentPrompts={orderedGenerations.map((entry) => entry.prompt)}
         references={references}
         maxReferences={referenceLimit}
         referenceNotice={referenceNotice}

@@ -16,6 +16,7 @@ import {
   type LoraAttachment,
 } from "../lib/studio";
 import { GenerationStatus } from "./GenerationStatus";
+import { PromptHelpersPopover } from "./PromptHelpersPopover";
 
 const IMAGE_FILTER = {
   name: "Images",
@@ -87,6 +88,7 @@ export function PromptBar({
   activeBinName,
   prompt,
   onPromptChange,
+  recentPrompts,
   references,
   maxReferences,
   referenceNotice,
@@ -110,6 +112,7 @@ export function PromptBar({
   activeBinName: string | null;
   prompt: string;
   onPromptChange: (value: string) => void;
+  recentPrompts: readonly string[];
   references: string[];
   maxReferences: number;
   referenceNotice: string | null;
@@ -505,6 +508,15 @@ export function PromptBar({
                 />
                 Transparent
               </button>
+
+              <PromptHelpersPopover
+                prompt={prompt}
+                onPromptChange={onPromptChange}
+                hasReference={references.length > 0}
+                isRgba={isRgba}
+                recentPrompts={recentPrompts}
+                disabled={generating}
+              />
 
               <div className="relative" ref={loraContainer}>
                 <button
