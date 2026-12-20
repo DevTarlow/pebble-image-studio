@@ -192,6 +192,30 @@ pub struct WorkspaceSnapshot {
     pub onboarding_completed: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkspaceFolderKind {
+    Existing,
+    Empty,
+    Files,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceInspection {
+    pub kind: WorkspaceFolderKind,
+    pub image_count: u64,
+    pub bucket_count: u64,
+    pub missing_image_count: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkspaceOpenMode {
+    Open,
+    Create,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bin {
@@ -313,6 +337,10 @@ pub enum WorkspaceError {
     WorkspacePathNotAbsolute,
     #[error("The workspace folder no longer exists or isn't a folder.")]
     WorkspaceFolderUnavailable,
+    #[error("This folder doesn't contain a Pebble workspace.")]
+    FolderNotWorkspace,
+    #[error("Choose an empty folder for a new workspace.")]
+    FolderNotEmpty,
     #[error("The workspace database could not be opened.")]
     DatabaseUnavailable,
     #[error(
@@ -369,6 +397,18 @@ impl From<WorkspaceError> for CommandError {
             WorkspaceError::WorkspaceFolderUnavailable => (
                 "workspaceUnavailable",
                 Some("Choose an existing folder that you can write to.".to_string()),
+            ),
+            WorkspaceError::FolderNotWorkspace => (
+                "workspaceNotFound",
+                Some(
+                    "Choose a folder that contains studio.db, or use New workspace in an \
+                     empty folder."
+                        .to_string(),
+                ),
+            ),
+            WorkspaceError::FolderNotEmpty => (
+                "workspaceFolderNotEmpty",
+                Some("Create an empty folder for the new workspace and choose it again.".to_string()),
             ),
             WorkspaceError::DatabaseUnavailable => (
                 "workspaceDatabaseUnavailable",
@@ -459,7 +499,41 @@ impl WorkspaceManager {
         self.ensure_restored(&mut state);
         let path = validate_workspace_folder(path_text)?;
         activate_workspace(&path, true)?;
+        self.store_workspace(&mut state, path_text)
+    }
 
+    pub fn switch_workspace(
+        &self,
+        path_text: &str,
+        mode: WorkspaceOpenMode,
+    ) -> Result<WorkspaceSnapshot, WorkspaceError> {
+        let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
+        let path = validate_workspace_folder(path_text)?;
+
+        match mode {
+            WorkspaceOpenMode::Open => {
+                if inspect_workspace_dir(&path)?.kind != WorkspaceFolderKind::Existing {
+                    return Err(WorkspaceError::FolderNotWorkspace);
+                }
+                activate_workspace(&path, false)?;
+            }
+            WorkspaceOpenMode::Create => {
+                if inspect_workspace_dir(&path)?.kind != WorkspaceFolderKind::Empty {
+                    return Err(WorkspaceError::FolderNotEmpty);
+                }
+                activate_workspace(&path, true)?;
+            }
+        }
+
+        self.store_workspace(&mut state, path_text)
+    }
+
+    fn store_workspace(
+        &self,
+        state: &mut ManagerState,
+        path_text: &str,
+    ) -> Result<WorkspaceSnapshot, WorkspaceError> {
         let workspace = WorkspaceInfo {
             path: path_text.to_string(),
         };
@@ -481,7 +555,7 @@ impl WorkspaceManager {
             )
         };
 
-        Ok(snapshot_of(&state, &self.inner.default_models_dir))
+        Ok(snapshot_of(state, &self.inner.default_models_dir))
     }
 
     pub fn models_directory(&self) -> Result<PathBuf, WorkspaceError> {
@@ -958,7 +1032,72 @@ fn validate_workspace_folder(path_text: &str) -> Result<PathBuf, WorkspaceError>
     }
 }
 
-fn validate_models_folder(path_text: &str) -> Result<PathBuf, WorkspaceError> {
+pub fn inspect_workspace_folder(path_text: &str) -> Result<WorkspaceInspection, WorkspaceError> {
+    let path = validate_workspace_folder(path_text)?;
+    inspect_workspace_dir(&path)
+}
+
+fn inspect_workspace_dir(path: &Path) -> Result<WorkspaceInspection, WorkspaceError> {
+    let database_path = path.join(STUDIO_DB_FILENAME);
+    match fs::metadata(&database_path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Err(WorkspaceError::DatabaseUnavailable),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let mut entries = fs::read_dir(path)?;
+            let kind = if entries.next().transpose()?.is_none() {
+                WorkspaceFolderKind::Empty
+            } else {
+                WorkspaceFolderKind::Files
+            };
+            return Ok(WorkspaceInspection {
+                kind,
+                image_count: 0,
+                bucket_count: 0,
+                missing_image_count: 0,
+            });
+        }
+        Err(error) => return Err(WorkspaceError::Io(error)),
+    }
+
+    let connection = Connection::open_with_flags(
+        &database_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    let version: i64 =
+        connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version > SCHEMA_VERSION {
+        return Err(WorkspaceError::UnsupportedSchema {
+            found: version,
+            supported: SCHEMA_VERSION,
+        });
+    }
+    if version < 1 {
+        return Err(WorkspaceError::CorruptData);
+    }
+
+    let image_count: i64 =
+        connection.query_row("SELECT COUNT(*) FROM generations", [], |row| row.get(0))?;
+    let bucket_count: i64 =
+        connection.query_row("SELECT COUNT(*) FROM bins", [], |row| row.get(0))?;
+    let mut statement = connection.prepare("SELECT filename FROM generations")?;
+    let filenames = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let missing_image_count = filenames
+        .iter()
+        .filter(|filename| !path.join(filename).is_file())
+        .count() as u64;
+
+    Ok(WorkspaceInspection {
+        kind: WorkspaceFolderKind::Existing,
+        image_count: image_count.max(0) as u64,
+        bucket_count: bucket_count.max(0) as u64,
+        missing_image_count,
+    })
+}
+
+pub(crate) fn validate_models_folder(path_text: &str) -> Result<PathBuf, WorkspaceError> {
     let path = PathBuf::from(path_text);
     if path_text.is_empty() || !path.is_absolute() {
         return Err(WorkspaceError::InvalidInput(
@@ -1454,6 +1593,109 @@ mod tests {
             manager.open_workspace(missing.to_str().expect("UTF-8 path")),
             Err(WorkspaceError::WorkspaceFolderUnavailable)
         ));
+    }
+
+    #[test]
+    fn inspects_workspace_images_buckets_and_missing_files() {
+        let fixture = Fixture::new();
+        let bin = fixture.manager.create_bin("Favorites").expect("create bin");
+        write_png(&fixture.root, "pebble.png");
+        let mut generation = new_generation("pebble.png");
+        generation.bin_id = Some(bin.id);
+        fixture
+            .manager
+            .create_generation(generation)
+            .expect("create generation");
+
+        let existing = inspect_workspace_folder(fixture.root_text()).expect("inspect workspace");
+        assert_eq!(existing.kind, WorkspaceFolderKind::Existing);
+        assert_eq!(existing.image_count, 1);
+        assert_eq!(existing.bucket_count, 1);
+        assert_eq!(existing.missing_image_count, 0);
+
+        fs::remove_file(fixture.root.join("pebble.png")).expect("remove image");
+        let missing = inspect_workspace_folder(fixture.root_text()).expect("inspect workspace");
+        assert_eq!(missing.missing_image_count, 1);
+
+        let empty = fixture._temporary.path().join("empty");
+        fs::create_dir_all(&empty).expect("create empty folder");
+        assert_eq!(
+            inspect_workspace_folder(empty.to_str().expect("UTF-8 path"))
+                .expect("inspect empty")
+                .kind,
+            WorkspaceFolderKind::Empty
+        );
+        assert!(!empty.join(STUDIO_DB_FILENAME).exists());
+
+        let files = fixture._temporary.path().join("files");
+        fs::create_dir_all(&files).expect("create files folder");
+        fs::write(files.join("notes.txt"), "keep me").expect("write unrelated file");
+        assert_eq!(
+            inspect_workspace_folder(files.to_str().expect("UTF-8 path"))
+                .expect("inspect files")
+                .kind,
+            WorkspaceFolderKind::Files
+        );
+    }
+
+    #[test]
+    fn switch_workspace_requires_the_explicit_open_or_create_mode() {
+        let fixture = Fixture::new();
+        let empty = fixture._temporary.path().join("new-workspace");
+        fs::create_dir_all(&empty).expect("create empty folder");
+
+        assert!(matches!(
+            fixture
+                .manager
+                .switch_workspace(empty.to_str().expect("UTF-8 path"), WorkspaceOpenMode::Open),
+            Err(WorkspaceError::FolderNotWorkspace)
+        ));
+
+        let created = fixture
+            .manager
+            .switch_workspace(
+                empty.to_str().expect("UTF-8 path"),
+                WorkspaceOpenMode::Create,
+            )
+            .expect("create workspace");
+        assert_eq!(
+            PathBuf::from(created.workspace.expect("workspace").path),
+            empty
+        );
+        assert!(empty.join(STUDIO_DB_FILENAME).is_file());
+        assert!(fixture
+            .manager
+            .list_generations(ListGenerations { bin_id: None })
+            .expect("list generations")
+            .is_empty());
+
+        assert!(matches!(
+            fixture.manager.switch_workspace(
+                fixture.root_text(),
+                WorkspaceOpenMode::Create
+            ),
+            Err(WorkspaceError::FolderNotEmpty)
+        ));
+        assert_eq!(
+            PathBuf::from(
+                fixture
+                    .manager
+                    .snapshot()
+                    .expect("snapshot")
+                    .workspace
+                    .expect("workspace")
+                    .path
+            ),
+            empty
+        );
+        let reopened = fixture
+            .manager
+            .switch_workspace(fixture.root_text(), WorkspaceOpenMode::Open)
+            .expect("open existing workspace");
+        assert_eq!(
+            PathBuf::from(reopened.workspace.expect("workspace").path),
+            fixture.root
+        );
     }
 
     #[test]

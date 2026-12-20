@@ -3,7 +3,11 @@ import { useCallback, useState } from "react";
 import { useHardwareProbe } from "../hooks/useHardwareProbe";
 import { useStudioWorkspace } from "../hooks/useStudioWorkspace";
 import type { HardwareProfile, HardwareReport } from "../lib/hardware";
-import type { Generation, WorkspaceInfo } from "../lib/workspace";
+import type {
+  Generation,
+  WorkspaceInfo,
+  WorkspaceSnapshot,
+} from "../lib/workspace";
 import { BrushEditModal } from "./BrushEditModal";
 import { BucketBar } from "./BucketBar";
 import { Gallery } from "./Gallery";
@@ -21,9 +25,11 @@ import { CARD, STEP_DESCRIPTION, STEP_TITLE } from "../lib/ui";
 export function Studio({
   workspace,
   modelsPath,
+  onSetupChanged,
 }: {
   workspace: WorkspaceInfo;
   modelsPath: string;
+  onSetupChanged: (snapshot: WorkspaceSnapshot) => void;
 }) {
   const hardware = useHardwareProbe();
 
@@ -95,6 +101,7 @@ export function Studio({
     <StudioWorkspace
       workspace={workspace}
       modelsPath={modelsPath}
+      onSetupChanged={onSetupChanged}
       report={report}
       profile={report.profile}
     />
@@ -104,11 +111,13 @@ export function Studio({
 function StudioWorkspace({
   workspace,
   modelsPath,
+  onSetupChanged,
   report,
   profile,
 }: {
   workspace: WorkspaceInfo;
   modelsPath: string;
+  onSetupChanged: (snapshot: WorkspaceSnapshot) => void;
   report: HardwareReport;
   profile: HardwareProfile;
 }) {
@@ -358,6 +367,10 @@ function StudioWorkspace({
           onClose={() => setSettingsOpen(false)}
           onBinsChanged={() => void refreshBins()}
           onAdvancedSaved={advancedSaved}
+          onSetupChanged={(snapshot) => {
+            onSetupChanged(snapshot);
+            void engine.refresh();
+          }}
         />
       )}
 

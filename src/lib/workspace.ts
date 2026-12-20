@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
+import type { ModelPlan } from "./models";
+
 export interface WorkspaceInfo {
   path: string;
 }
@@ -10,6 +12,15 @@ export interface WorkspaceSnapshot {
   modelsPath: string;
   onboardingCompleted: boolean;
 }
+
+export interface WorkspaceInspection {
+  kind: "existing" | "empty" | "files";
+  imageCount: number;
+  bucketCount: number;
+  missingImageCount: number;
+}
+
+export type WorkspaceOpenMode = "open" | "create";
 
 export interface Bin {
   id: number;
@@ -81,6 +92,19 @@ export async function openWorkspace(path: string): Promise<WorkspaceSnapshot> {
   return invoke<WorkspaceSnapshot>("open_workspace", { path });
 }
 
+export async function inspectWorkspaceFolder(
+  path: string,
+): Promise<WorkspaceInspection> {
+  return invoke<WorkspaceInspection>("inspect_workspace_folder", { path });
+}
+
+export async function switchWorkspace(
+  path: string,
+  mode: WorkspaceOpenMode,
+): Promise<WorkspaceSnapshot> {
+  return invoke<WorkspaceSnapshot>("switch_workspace", { path, mode });
+}
+
 export async function allowMediaFiles(paths: string[]): Promise<void> {
   return invoke<void>("allow_media_files", { paths });
 }
@@ -95,6 +119,16 @@ export async function openModelsFolder(): Promise<void> {
 
 export async function setModelsFolder(path: string): Promise<WorkspaceSnapshot> {
   return invoke<WorkspaceSnapshot>("set_models_folder", { path });
+}
+
+export async function inspectModelsFolder(path: string): Promise<ModelPlan> {
+  return invoke<ModelPlan>("inspect_models_folder", { path });
+}
+
+export async function changeModelsFolder(
+  path: string,
+): Promise<WorkspaceSnapshot> {
+  return invoke<WorkspaceSnapshot>("change_models_folder", { path });
 }
 
 export async function completeOnboarding(): Promise<WorkspaceSnapshot> {

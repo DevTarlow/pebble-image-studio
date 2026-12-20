@@ -21,7 +21,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use workspace::{
     normalize_endpoint_url, AdvancedSettings, Bin, DeleteGenerationInput, DeleteGenerationResult,
     Generation, GenerationChanges, ListGenerations, NewGeneration, WorkspaceError,
-    WorkspaceManager, WorkspaceSnapshot,
+    WorkspaceInspection, WorkspaceManager, WorkspaceOpenMode, WorkspaceSnapshot,
 };
 
 /// Thin IPC wrapper. The probe performs blocking driver and OS calls, so it
@@ -113,19 +113,22 @@ fn allow_workspace_scope(
     snapshot: &WorkspaceSnapshot,
 ) -> Result<(), CommandError> {
     if let Some(workspace) = &snapshot.workspace {
-        let root = std::fs::canonicalize(Path::new(&workspace.path))
-            .unwrap_or_else(|_| PathBuf::from(&workspace.path));
-        app.asset_protocol_scope()
-            .allow_directory(&root, true)
-            .map_err(|_| {
-                CommandError::new(
-                    "assetScopeFailed",
-                    "Pebble couldn't prepare the workspace for image previews.",
-                    Some("Restart Pebble Image Studio and try again.".to_string()),
-                )
-            })?;
+        allow_workspace_path(app, &workspace.path)?;
     }
     Ok(())
+}
+
+fn allow_workspace_path(app: &AppHandle, path: &str) -> Result<(), CommandError> {
+    let root = std::fs::canonicalize(Path::new(path)).unwrap_or_else(|_| PathBuf::from(path));
+    app.asset_protocol_scope()
+        .allow_directory(&root, true)
+        .map_err(|_| {
+            CommandError::new(
+                "assetScopeFailed",
+                "Pebble couldn't prepare the workspace for image previews.",
+                Some("Restart Pebble Image Studio and try again.".to_string()),
+            )
+        })
 }
 
 #[tauri::command]
@@ -149,6 +152,51 @@ async fn open_workspace(
     let snapshot = run_workspace_task(move || workspace.open_workspace(&path)).await?;
     allow_workspace_scope(&app, &snapshot)?;
     Ok(snapshot)
+}
+
+#[tauri::command]
+async fn inspect_workspace_folder(path: String) -> Result<WorkspaceInspection, CommandError> {
+    run_workspace_task(move || workspace::inspect_workspace_folder(&path)).await
+}
+
+#[tauri::command]
+async fn switch_workspace(
+    app: AppHandle,
+    path: String,
+    mode: WorkspaceOpenMode,
+    workspace: State<'_, WorkspaceManager>,
+    gate: State<'_, GenerationGate>,
+) -> Result<WorkspaceSnapshot, CommandError> {
+    let Some(_permit) = gate.try_start() else {
+        return Err(folder_change_busy());
+    };
+
+    let inspection_path = path.clone();
+    let inspection =
+        run_workspace_task(move || workspace::inspect_workspace_folder(&inspection_path)).await?;
+    match mode {
+        WorkspaceOpenMode::Open if inspection.kind != workspace::WorkspaceFolderKind::Existing => {
+            return Err(WorkspaceError::FolderNotWorkspace.into());
+        }
+        WorkspaceOpenMode::Create if inspection.kind != workspace::WorkspaceFolderKind::Empty => {
+            return Err(WorkspaceError::FolderNotEmpty.into());
+        }
+        _ => {}
+    }
+
+    allow_workspace_path(&app, &path)?;
+    let workspace_manager = workspace.inner().clone();
+    let snapshot =
+        run_workspace_task(move || workspace_manager.switch_workspace(&path, mode)).await?;
+    Ok(snapshot)
+}
+
+fn folder_change_busy() -> CommandError {
+    CommandError::new(
+        "generationInProgress",
+        "An image is currently being generated.",
+        Some("Wait for it to finish before changing folders.".to_string()),
+    )
 }
 
 #[tauri::command]
@@ -322,6 +370,54 @@ async fn set_models_folder(
     path: String,
     workspace: State<'_, WorkspaceManager>,
 ) -> Result<WorkspaceSnapshot, CommandError> {
+    let workspace = workspace.inner().clone();
+    run_workspace_task(move || workspace.set_models_folder(&path)).await
+}
+
+#[tauri::command]
+async fn inspect_models_folder(path: String) -> Result<ModelPlan, CommandError> {
+    let validated = tauri::async_runtime::spawn_blocking(move || {
+        workspace::validate_models_folder(&path)
+    })
+    .await
+    .map_err(|_| CommandError::workspace_task_failed())?
+    .map_err(CommandError::from)?;
+    run_models_task(move || models::build_plan(&validated)).await
+}
+
+#[tauri::command]
+async fn change_models_folder(
+    path: String,
+    workspace: State<'_, WorkspaceManager>,
+    sidecar: State<'_, SidecarManager>,
+    generation: State<'_, GenerationGate>,
+    downloads: State<'_, ModelDownloadGate>,
+) -> Result<WorkspaceSnapshot, CommandError> {
+    let Some(_generation_permit) = generation.try_start() else {
+        return Err(folder_change_busy());
+    };
+    let Some(_download_permit) = downloads.try_start() else {
+        return Err(CommandError::new(
+            "downloadInProgress",
+            "Models are currently downloading.",
+            Some("Wait for the download to finish before changing the models folder.".to_string()),
+        ));
+    };
+
+    let validation_path = path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        workspace::validate_models_folder(&validation_path)
+    })
+    .await
+    .map_err(|_| CommandError::workspace_task_failed())?
+    .map_err(CommandError::from)?;
+
+    let sidecar = sidecar.inner().clone();
+    sidecar
+        .unload_model()
+        .await
+        .map_err(CommandError::from)?;
+
     let workspace = workspace.inner().clone();
     run_workspace_task(move || workspace.set_models_folder(&path)).await
 }
@@ -598,6 +694,8 @@ pub fn run() {
             probe_hardware,
             get_workspace,
             open_workspace,
+            inspect_workspace_folder,
+            switch_workspace,
             get_advanced_settings,
             update_advanced_settings,
             test_endpoint,
@@ -612,6 +710,8 @@ pub fn run() {
             delete_generation,
             ensure_generation_thumbnail,
             set_models_folder,
+            inspect_models_folder,
+            change_models_folder,
             get_model_plan,
             download_models,
             complete_onboarding,

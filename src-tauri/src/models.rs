@@ -177,7 +177,8 @@ impl From<ModelsError> for CommandError {
             ModelsError::NotReady => (
                 "modelsNotReady",
                 Some(
-                    "Finish downloading and verifying the required models before generating."
+                    "Open Settings, choose the models folder, and download or verify the required \
+                     files before generating."
                         .to_string(),
                 ),
             ),

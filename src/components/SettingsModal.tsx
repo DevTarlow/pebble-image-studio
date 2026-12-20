@@ -13,18 +13,17 @@ import {
   type CommandFailure,
 } from "../lib/errors";
 import type { HardwareProfile } from "../lib/hardware";
-import { getModelPlan, type ModelPlan } from "../lib/models";
 import {
   deleteBin,
   listBins,
-  openModelsFolder,
-  openWorkspaceFolder,
   renameBin,
   type Bin,
+  type WorkspaceSnapshot,
 } from "../lib/workspace";
 import { APP_VERSION } from "../lib/ui";
 import { InlineError } from "./InlineError";
 import { Modal } from "./Modal";
+import { ModelsSettings, WorkspaceSettings } from "./SettingsFolders";
 
 const GIB_BYTES = 1024 * 1024 * 1024;
 
@@ -223,19 +222,6 @@ function BinsSettings({
       )}
       {failure !== null && <InlineError failure={failure} />}
     </section>
-  );
-}
-
-function PathRow({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt className="text-xs font-medium text-slate-500">
-        {label}
-      </dt>
-      <dd className="mt-1 break-all rounded-xl border border-slate-200/70 bg-white/55 px-2.5 py-2 text-xs leading-4 text-slate-600">
-        {value}
-      </dd>
-    </div>
   );
 }
 
@@ -563,6 +549,7 @@ export function SettingsModal({
   onClose,
   onBinsChanged,
   onAdvancedSaved,
+  onSetupChanged,
 }: {
   workspacePath: string;
   modelsPath: string;
@@ -572,13 +559,10 @@ export function SettingsModal({
   onClose: () => void;
   onBinsChanged: () => void;
   onAdvancedSaved: (settings: AdvancedSettings) => void;
+  onSetupChanged: (snapshot: WorkspaceSnapshot) => void;
 }) {
-  const [folderFailure, setFolderFailure] = useState<CommandFailure | null>(
-    null,
-  );
-  const [openingTarget, setOpeningTarget] = useState<
-    "workspace" | "models" | null
-  >(null);
+  const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const [modelsBusy, setModelsBusy] = useState(false);
   const [tab, setTab] = useState<"general" | "advanced">("general");
   const [advancedRevealed, setAdvancedRevealed] = useState(false);
   const [versionClicks, setVersionClicks] = useState(0);
@@ -587,7 +571,6 @@ export function SettingsModal({
     null,
   );
   const [advancedLoading, setAdvancedLoading] = useState(true);
-  const [modelPlan, setModelPlan] = useState<ModelPlan | null>(null);
   const generalTabId = useId();
   const advancedTabId = useId();
   const generalTabRef = useRef<HTMLButtonElement>(null);
@@ -607,29 +590,10 @@ export function SettingsModal({
 
   useEffect(() => {
     void loadAdvanced();
-    getModelPlan()
-      .then(setModelPlan)
-      .catch(() => setModelPlan(null));
   }, []);
 
-  async function openFolder(target: "workspace" | "models") {
-    setOpeningTarget(target);
-    setFolderFailure(null);
-    try {
-      if (target === "workspace") {
-        await openWorkspaceFolder();
-      } else {
-        await openModelsFolder();
-      }
-    } catch (error: unknown) {
-      setFolderFailure(describeCommandFailure(error));
-    } finally {
-      setOpeningTarget(null);
-    }
-  }
-
   function handleTabKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (!advancedRevealed) {
+    if (!advancedRevealed || workspaceBusy || modelsBusy) {
       return;
     }
     let next: "general" | "advanced" | null = null;
@@ -662,6 +626,7 @@ export function SettingsModal({
       title="Settings"
       subtitle="Your local studio, stored in folders you control."
       onClose={onClose}
+      onRequestClose={() => !workspaceBusy && !modelsBusy}
       width="max-w-2xl"
     >
       <div
@@ -677,8 +642,9 @@ export function SettingsModal({
           role="tab"
           aria-selected={tab === "general"}
           tabIndex={tab === "general" ? 0 : -1}
+          disabled={workspaceBusy || modelsBusy}
           onClick={() => setTab("general")}
-          className="relative px-3.5 py-3 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600 aria-selected:text-slate-950 aria-selected:after:absolute aria-selected:after:inset-x-2 aria-selected:after:bottom-0 aria-selected:after:border-b-2 aria-selected:after:border-amber-700 aria-selected:after:content-['']"
+          className="relative px-3.5 py-3 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50 aria-selected:text-slate-950 aria-selected:after:absolute aria-selected:after:inset-x-2 aria-selected:after:bottom-0 aria-selected:after:border-b-2 aria-selected:after:border-amber-700 aria-selected:after:content-['']"
         >
           General
         </button>
@@ -690,8 +656,9 @@ export function SettingsModal({
             role="tab"
             aria-selected={tab === "advanced"}
             tabIndex={tab === "advanced" ? 0 : -1}
+            disabled={workspaceBusy || modelsBusy}
             onClick={() => setTab("advanced")}
-            className="relative px-3.5 py-3 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600 aria-selected:text-slate-950 aria-selected:after:absolute aria-selected:after:inset-x-2 aria-selected:after:bottom-0 aria-selected:after:border-b-2 aria-selected:after:border-amber-700 aria-selected:after:content-['']"
+            className="relative px-3.5 py-3 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50 aria-selected:text-slate-950 aria-selected:after:absolute aria-selected:after:inset-x-2 aria-selected:after:bottom-0 aria-selected:after:border-b-2 aria-selected:after:border-amber-700 aria-selected:after:content-['']"
           >
             Advanced
           </button>
@@ -708,59 +675,31 @@ export function SettingsModal({
             <h3 className="font-serif text-xl font-medium tracking-tight text-slate-950">
               Local studio
             </h3>
-            <dl className="mt-4 flex flex-col gap-4">
-              <PathRow label="Workspace" value={workspacePath} />
-              <PathRow label="Models" value={modelsPath} />
-              <div>
-                <dt className="text-xs font-medium text-slate-500">
-                  Hardware profile
-                </dt>
-                <dd className="mt-1 text-xs text-slate-600">
-                  {gpuName ?? "No supported GPU detected"} · {profile.label}
-                </dd>
-              </div>
-            </dl>
-            {modelPlan !== null && modelPlan.legacyFiles.length > 0 && (
-              <div className="mt-4 rounded-2xl border border-slate-200/80 bg-white/60 p-3.5 text-xs leading-5 text-slate-500">
-                <p className="font-medium text-slate-700">
-                  Older model files no longer used by Pebble:
-                </p>
-                <ul className="mt-1.5 space-y-1 text-xs">
-                  {modelPlan.legacyFiles.map((name) => (
-                    <li key={name} className="break-all">
-                      {name}
-                    </li>
-                  ))}
-                </ul>
-                <p className="mt-1.5">
-                  They are safe to remove yourself if you want the disk space.
-                  Pebble will not delete them.
-                </p>
-              </div>
-            )}
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={openingTarget !== null}
-                onClick={() => void openFolder("workspace")}
-                className="inline-flex items-center justify-center rounded-full border border-slate-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
-              >
-                {openingTarget === "workspace"
-                  ? "Opening folder…"
-                  : "Open workspace folder"}
-              </button>
-              <button
-                type="button"
-                disabled={openingTarget !== null}
-                onClick={() => void openFolder("models")}
-                className="inline-flex items-center justify-center rounded-full border border-slate-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
-              >
-                {openingTarget === "models"
-                  ? "Opening folder…"
-                  : "Open models folder"}
-              </button>
+            <p className="mt-2 text-xs leading-5 text-slate-500">
+              Choose which workspace is open and where Pebble keeps or installs
+              its model pack. Old folders are left alone.
+            </p>
+            <div className="mt-4">
+              <p className="text-xs font-medium text-slate-500">
+                Hardware profile
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                {gpuName ?? "No supported GPU detected"} · {profile.label}
+              </p>
             </div>
-            {folderFailure !== null && <InlineError failure={folderFailure} />}
+            <WorkspaceSettings
+              workspacePath={workspacePath}
+              locked={locked || modelsBusy}
+              onSetupChanged={onSetupChanged}
+              onBusyChange={setWorkspaceBusy}
+            />
+            <ModelsSettings
+              key={modelsPath}
+              modelsPath={modelsPath}
+              locked={locked || workspaceBusy}
+              onSetupChanged={onSetupChanged}
+              onBusyChange={setModelsBusy}
+            />
           </section>
 
           <div className="border-t border-slate-200/70 pt-6">

@@ -48,7 +48,7 @@ Each file is pinned by repository, revision, size, and SHA-256 hash in `src-taur
 - Quick actions in the gallery and lightbox to copy the PNG, prompt, or seed, browse previous/next images with arrow keys, jump back to a brush edit's parent image, reuse a prompt, add an image as a reference, or jump into brush editing.
 - A collapsible prompt bar that shrinks to a floating chat button when you want more room for the gallery. It starts expanded on first launch, remembers your choice, opens automatically when a generation runs or you reuse a prompt, and includes a **Helpers** popover (natural-language detail chips, mode-aware starters, and recent prompts from your gallery) plus a Stop button next to Generate.
 - Automatic memory management for `sd-server`. It starts lazily on your first generation, keeps the text encoder on the CPU, caps VRAM to keep your desktop usable, shuts down after five minutes idle, responds to the Free VRAM pill in the header, and closes when you quit the app.
-- Settings shows your workspace and models paths with quick buttons to open either folder, lets you rename or delete buckets, and hides Advanced settings for a manual VRAM cap override or a custom local `sd-server` endpoint (details below).
+- Settings lets you open another existing workspace or create a new empty one, and change the models folder. Opening or creating a workspace leaves the previous folder on disk with its images, buckets, and `studio.db`; nothing is merged or imported. The models folder can point at a new location, where Pebble shows what is missing and can download and verify the pinned pack without moving or deleting the old files. Settings also opens either folder, lets you rename or delete buckets, and hides Advanced settings for a manual VRAM cap override or a custom local `sd-server` endpoint (details below).
 
 ## Measured baseline
 
@@ -86,6 +86,10 @@ npm run tauri dev
 ```
 
 On first launch, onboarding checks your hardware, live memory, and disk space. Pick a workspace folder and a models folder, let it download the model pack, and it finishes with a quick smoke test (load the pack, encode a prompt, generate a small image, shut the engine back down). Setup only completes if that smoke test passes.
+
+You can manage both locations later from **Settings → General**. **Open workspace…** loads a folder that already contains `studio.db` and shows its image and bucket counts, including missing files, before switching. **New workspace…** creates a fresh workspace only in an empty folder, so it starts with no images or buckets. The previous workspace stays where it is and can be opened again. To move a workspace yourself, close Pebble, move the whole folder (including `studio.db` and `.thumbs`), then open it from Settings at the new path.
+
+**Change folder…** under Models selects a new models folder. Pebble checks for the required pack there and unloads the built-in engine before switching. If files are missing or need verification, Settings shows the required files and a download button; the download is resumable and checks every file's SHA-256 hash before it counts as ready. Built-in generation waits until the pack is verified. Files in the old models folder are left alone. The custom endpoint is unaffected by the local models folder.
 
 ## Developer benchmark
 

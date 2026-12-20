@@ -91,7 +91,14 @@ export default function App() {
 
   if (setup.onboardingCompleted && setup.workspace !== null) {
     return (
-      <Studio workspace={setup.workspace} modelsPath={setup.modelsPath} />
+      <Studio
+        key={setup.workspace.path}
+        workspace={setup.workspace}
+        modelsPath={setup.modelsPath}
+        onSetupChanged={(next) => {
+          setState({ status: "ready", setup: next });
+        }}
+      />
     );
   }
 
