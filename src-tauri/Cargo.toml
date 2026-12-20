@@ -9,7 +9,7 @@ default-run = "pebble-image-studio"
 
 [lib]
 name = "pebble_image_studio_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -43,3 +43,6 @@ dunce = "1.0.5"
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
+
+[profile.dev]
+debug = "line-tables-only"
