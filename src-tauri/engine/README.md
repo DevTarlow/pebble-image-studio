@@ -35,7 +35,7 @@ found without changing system settings.
 The engine receives the profile guardrails on every launch:
 
 ```text
---auto-fit on --max-vram <profile cap in GiB> --flash-attn auto --vae-tiling --offload-to-cpu
+--backend te=cpu --auto-fit on --max-vram <profile cap in GiB> --flash-attn auto --vae-tiling --offload-to-cpu
 ```
 
 Attached LoRAs are staged into `<models folder>/loras` and the engine is launched
