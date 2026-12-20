@@ -1,4 +1,8 @@
-# Pebble Image Studio
+<p align="center">
+  <img src="src-tauri/icons/128x128.png" alt="Pebble Image Studio icon" width="96" height="96" />
+</p>
+
+<h1 align="center">Pebble Image Studio</h1>
 
 > [!WARNING]
 > Pebble Image Studio is still under active development and changing a lot right now. There is no current release yet, though one is coming soon.
