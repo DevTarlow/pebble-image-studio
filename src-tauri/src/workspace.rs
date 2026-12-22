@@ -11,7 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::error::CommandError;
 
 const STUDIO_DB_FILENAME: &str = "studio.db";
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BIN_NAME_CHARS: usize = 80;
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
@@ -59,8 +59,21 @@ CREATE TABLE loras (
 );
 "#;
 
+const MIGRATION_V2: &str = r#"
+ALTER TABLE generations ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1));
+
+CREATE TABLE generation_loras (
+    generation_id INTEGER NOT NULL REFERENCES generations(id) ON DELETE CASCADE,
+    lora_path TEXT NOT NULL,
+    weight REAL NOT NULL,
+    PRIMARY KEY (generation_id, lora_path)
+);
+
+CREATE INDEX generations_is_favorite_idx ON generations(is_favorite);
+"#;
+
 const GENERATION_SELECT: &str = "SELECT id, filename, prompt, mode, seed, width, height, \
-    is_rgba, created_at, bin_id, parent_id FROM generations";
+    is_rgba, is_favorite, created_at, bin_id, parent_id FROM generations";
 
 #[derive(Clone)]
 pub struct WorkspaceManager {
@@ -248,7 +261,23 @@ impl GenerationMode {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerationLora {
+    pub path: String,
+    pub weight: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedLora {
+    pub id: i64,
+    pub name: String,
+    pub path: String,
+    pub default_weight: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Generation {
     pub id: i64,
@@ -259,10 +288,12 @@ pub struct Generation {
     pub width: u32,
     pub height: u32,
     pub is_rgba: bool,
+    pub is_favorite: bool,
     pub created_at: String,
     pub bin_id: Option<i64>,
     pub parent_id: Option<i64>,
     pub references: Vec<String>,
+    pub loras: Vec<GenerationLora>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -277,11 +308,15 @@ pub struct NewGeneration {
     #[serde(default)]
     pub is_rgba: bool,
     #[serde(default)]
+    pub is_favorite: bool,
+    #[serde(default)]
     pub bin_id: Option<i64>,
     #[serde(default)]
     pub parent_id: Option<i64>,
     #[serde(default)]
     pub references: Vec<String>,
+    #[serde(default)]
+    pub loras: Vec<GenerationLora>,
 }
 
 fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
@@ -301,10 +336,12 @@ pub struct GenerationChanges {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub is_rgba: Option<bool>,
+    pub is_favorite: Option<bool>,
     /// Missing means "leave unchanged"; `null` clears the bin.
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub bin_id: Option<Option<i64>>,
     pub references: Option<Vec<String>>,
+    pub loras: Option<Vec<GenerationLora>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -680,10 +717,12 @@ impl WorkspaceManager {
             };
 
             let references = load_reference_map(conn)?;
+            let loras = load_lora_map(conn)?;
             let mut generations = Vec::with_capacity(raw_generations.len());
             for raw in raw_generations {
                 let mut generation = Generation::try_from(raw)?;
                 generation.references = references.get(&generation.id).cloned().unwrap_or_default();
+                generation.loras = loras.get(&generation.id).cloned().unwrap_or_default();
                 generations.push(generation);
             }
             Ok(generations)
@@ -702,6 +741,7 @@ impl WorkspaceManager {
             validate_png_filename(&input.filename)?;
             validate_generation_file(root, &input.filename)?;
             let references = normalize_references(&input.references)?;
+            let loras = normalize_loras(&input.loras)?;
 
             let transaction = conn.transaction()?;
 
@@ -717,8 +757,8 @@ impl WorkspaceManager {
 
             transaction.execute(
                 "INSERT INTO generations \
-                 (filename, prompt, mode, seed, width, height, is_rgba, bin_id, parent_id) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                 (filename, prompt, mode, seed, width, height, is_rgba, is_favorite, bin_id, parent_id) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     input.filename,
                     prompt,
@@ -727,6 +767,7 @@ impl WorkspaceManager {
                     i64::from(input.width),
                     i64::from(input.height),
                     bool_to_db(input.is_rgba),
+                    bool_to_db(input.is_favorite),
                     input.bin_id,
                     input.parent_id,
                 ],
@@ -734,6 +775,7 @@ impl WorkspaceManager {
 
             let id = transaction.last_insert_rowid();
             insert_references(&transaction, id, &references)?;
+            insert_generation_loras(&transaction, id, &loras)?;
             let generation = load_generation(&transaction, id)?;
             transaction.commit()?;
             Ok(generation)
@@ -756,8 +798,10 @@ impl WorkspaceManager {
                 width,
                 height,
                 is_rgba,
+                is_favorite,
                 bin_id,
                 references,
+                loras,
             } = changes;
 
             if let Some(value) = prompt {
@@ -781,6 +825,9 @@ impl WorkspaceManager {
             if let Some(value) = is_rgba {
                 generation.is_rgba = value;
             }
+            if let Some(value) = is_favorite {
+                generation.is_favorite = value;
+            }
             if let Some(bin_choice) = bin_id {
                 if let Some(value) = bin_choice {
                     ensure_bin_exists(&transaction, value)?;
@@ -796,10 +843,19 @@ impl WorkspaceManager {
                 insert_references(&transaction, id, &normalized)?;
                 generation.references = normalized;
             }
+            if let Some(value) = loras {
+                let normalized = normalize_loras(&value)?;
+                transaction.execute(
+                    "DELETE FROM generation_loras WHERE generation_id = ?1",
+                    params![id],
+                )?;
+                insert_generation_loras(&transaction, id, &normalized)?;
+                generation.loras = normalized;
+            }
 
             transaction.execute(
                 "UPDATE generations SET prompt = ?1, mode = ?2, seed = ?3, width = ?4, \
-                 height = ?5, is_rgba = ?6, bin_id = ?7 WHERE id = ?8",
+                 height = ?5, is_rgba = ?6, is_favorite = ?7, bin_id = ?8 WHERE id = ?9",
                 params![
                     generation.prompt,
                     generation.mode.as_db(),
@@ -807,6 +863,7 @@ impl WorkspaceManager {
                     i64::from(generation.width),
                     i64::from(generation.height),
                     bool_to_db(generation.is_rgba),
+                    bool_to_db(generation.is_favorite),
                     generation.bin_id,
                     id,
                 ],
@@ -865,42 +922,189 @@ impl WorkspaceManager {
         filename: &str,
     ) -> Result<String, WorkspaceError> {
         validate_png_filename(filename)?;
-        self.with_database(|root, _conn| {
-            validate_generation_file(root, filename)?;
-            let source_path = root.join(filename);
-            let thumbnail_dir = root.join(THUMBNAIL_DIR);
-            let thumbnail_path = thumbnail_dir.join(filename);
-            let relative = format!("{THUMBNAIL_DIR}/{filename}");
+        let root = self.workspace_directory()?;
+        validate_generation_file(&root, filename)?;
+        let source_path = root.join(filename);
+        let thumbnail_dir = root.join(THUMBNAIL_DIR);
+        let thumbnail_path = thumbnail_dir.join(filename);
+        let relative = format!("{THUMBNAIL_DIR}/{filename}");
 
-            if let (Ok(thumbnail_meta), Ok(source_meta)) =
-                (fs::metadata(&thumbnail_path), fs::metadata(&source_path))
+        if let (Ok(thumbnail_meta), Ok(source_meta)) =
+            (fs::metadata(&thumbnail_path), fs::metadata(&source_path))
+        {
+            let thumbnail_fresh = match (thumbnail_meta.modified(), source_meta.modified()) {
+                (Ok(thumbnail_time), Ok(source_time)) => thumbnail_time >= source_time,
+                _ => true,
+            };
+            if thumbnail_fresh {
+                return Ok(relative);
+            }
+        }
+
+        let source_image = image::open(&source_path).map_err(|_| {
+            WorkspaceError::InvalidInput(format!(
+                "\"{filename}\" could not be decoded for a thumbnail."
+            ))
+        })?;
+        let thumbnail = source_image.resize(
+            THUMBNAIL_MAX_DIMENSION,
+            THUMBNAIL_MAX_DIMENSION,
+            image::imageops::FilterType::Lanczos3,
+        );
+        fs::create_dir_all(&thumbnail_dir)?;
+        thumbnail.save(&thumbnail_path).map_err(|_| {
+            WorkspaceError::InvalidInput(format!(
+                "\"{filename}\" thumbnail could not be written."
+            ))
+        })?;
+        Ok(relative)
+    }
+
+    pub fn batch_move_generations(
+        &self,
+        ids: &[i64],
+        bin_id: Option<i64>,
+    ) -> Result<u64, WorkspaceError> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        self.with_database(|_, conn| {
+            let transaction = conn.transaction()?;
+            if let Some(target_bin) = bin_id {
+                ensure_bin_exists(&transaction, target_bin)?;
+            }
+            let mut moved = 0u64;
+            let mut stmt =
+                transaction.prepare("UPDATE generations SET bin_id = ?1 WHERE id = ?2")?;
+            for id in ids {
+                moved += stmt.execute(params![bin_id, id])? as u64;
+            }
+            drop(stmt);
+            transaction.commit()?;
+            Ok(moved)
+        })
+    }
+
+    pub fn batch_delete_generations(
+        &self,
+        ids: &[i64],
+        delete_files: bool,
+    ) -> Result<u64, WorkspaceError> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        self.with_database(|root, conn| {
+            let transaction = conn.transaction()?;
+            let mut filenames = Vec::new();
+            let mut deleted = 0u64;
             {
-                let thumbnail_fresh = match (thumbnail_meta.modified(), source_meta.modified()) {
-                    (Ok(thumbnail_time), Ok(source_time)) => thumbnail_time >= source_time,
-                    _ => true,
-                };
-                if thumbnail_fresh {
-                    return Ok(relative);
+                let mut select =
+                    transaction.prepare("SELECT filename FROM generations WHERE id = ?1")?;
+                let mut del = transaction.prepare("DELETE FROM generations WHERE id = ?1")?;
+                for id in ids {
+                    if let Some(filename) = select
+                        .query_row(params![id], |row| row.get::<_, String>(0))
+                        .optional()?
+                    {
+                        if delete_files {
+                            validate_png_filename(&filename)?;
+                            filenames.push(filename);
+                        }
+                        deleted += del.execute(params![id])? as u64;
+                    }
                 }
             }
+            if delete_files {
+                for filename in filenames {
+                    match fs::remove_file(root.join(&filename)) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == ErrorKind::NotFound => {}
+                        Err(_) => return Err(WorkspaceError::FileRemoval),
+                    }
+                    let _ = fs::remove_file(root.join(THUMBNAIL_DIR).join(&filename));
+                }
+            }
+            transaction.commit()?;
+            Ok(deleted)
+        })
+    }
 
-            let source_image = image::open(&source_path).map_err(|_| {
-                WorkspaceError::InvalidInput(format!(
-                    "\"{filename}\" could not be decoded for a thumbnail."
-                ))
+    pub fn list_loras(&self) -> Result<Vec<SavedLora>, WorkspaceError> {
+        self.with_database(|_, conn| {
+            let mut statement = conn.prepare(
+                "SELECT id, name, path, default_weight FROM loras ORDER BY name COLLATE NOCASE, id",
+            )?;
+            let rows = statement.query_map([], |row| {
+                Ok(SavedLora {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    path: row.get(2)?,
+                    default_weight: row.get(3)?,
+                })
             })?;
-            let thumbnail = source_image.resize(
-                THUMBNAIL_MAX_DIMENSION,
-                THUMBNAIL_MAX_DIMENSION,
-                image::imageops::FilterType::Lanczos3,
-            );
-            fs::create_dir_all(&thumbnail_dir)?;
-            thumbnail.save(&thumbnail_path).map_err(|_| {
-                WorkspaceError::InvalidInput(format!(
-                    "\"{filename}\" thumbnail could not be written."
-                ))
-            })?;
-            Ok(relative)
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+    }
+
+    pub fn save_lora(
+        &self,
+        name: &str,
+        path: &str,
+        default_weight: f64,
+    ) -> Result<SavedLora, WorkspaceError> {
+        let name = name.trim();
+        let path = path.trim();
+        if name.is_empty() || path.is_empty() || path.contains('\0') {
+            return Err(WorkspaceError::InvalidInput(
+                "LoRA name and path cannot be empty.".to_string(),
+            ));
+        }
+        if !default_weight.is_finite() || !(-10.0..=10.0).contains(&default_weight) {
+            return Err(WorkspaceError::InvalidInput(
+                "LoRA weight must be between -10 and 10.".to_string(),
+            ));
+        }
+        self.with_database(|_, conn| {
+            let existing: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM loras WHERE path = ?1",
+                    params![path],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let id = if let Some(id) = existing {
+                conn.execute(
+                    "UPDATE loras SET name = ?1, default_weight = ?2 WHERE id = ?3",
+                    params![name, default_weight, id],
+                )?;
+                id
+            } else {
+                conn.execute(
+                    "INSERT INTO loras (name, path, default_weight) VALUES (?1, ?2, ?3)",
+                    params![name, path, default_weight_clamp(default_weight)],
+                )?;
+                conn.last_insert_rowid()
+            };
+            conn.query_row(
+                "SELECT id, name, path, default_weight FROM loras WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(SavedLora {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        path: row.get(2)?,
+                        default_weight: row.get(3)?,
+                    })
+                },
+            )
+            .map_err(WorkspaceError::from)
+        })
+    }
+
+    pub fn delete_lora(&self, id: i64) -> Result<(), WorkspaceError> {
+        self.with_database(|_, conn| {
+            conn.execute("DELETE FROM loras WHERE id = ?1", params![id])?;
+            Ok(())
         })
     }
 
@@ -1153,6 +1357,12 @@ fn migrate(connection: &mut Connection) -> Result<(), WorkspaceError> {
     if version < 1 {
         let transaction = connection.transaction()?;
         transaction.execute_batch(MIGRATION_V1)?;
+        transaction.execute_batch(MIGRATION_V2)?;
+        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        transaction.commit()?;
+    } else if version < 2 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(MIGRATION_V2)?;
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;
     }
@@ -1332,6 +1542,7 @@ struct RawGeneration {
     width: i64,
     height: i64,
     is_rgba: i64,
+    is_favorite: i64,
     created_at: String,
     bin_id: Option<i64>,
     parent_id: Option<i64>,
@@ -1345,7 +1556,10 @@ impl TryFrom<RawGeneration> for Generation {
         let width = u32::try_from(raw.width).map_err(|_| WorkspaceError::CorruptData)?;
         let height = u32::try_from(raw.height).map_err(|_| WorkspaceError::CorruptData)?;
 
-        if raw.seed < 0 || !(raw.is_rgba == 0 || raw.is_rgba == 1) {
+        if raw.seed < 0
+            || !(raw.is_rgba == 0 || raw.is_rgba == 1)
+            || !(raw.is_favorite == 0 || raw.is_favorite == 1)
+        {
             return Err(WorkspaceError::CorruptData);
         }
 
@@ -1358,10 +1572,12 @@ impl TryFrom<RawGeneration> for Generation {
             width,
             height,
             is_rgba: raw.is_rgba == 1,
+            is_favorite: raw.is_favorite == 1,
             created_at: raw.created_at,
             bin_id: raw.bin_id,
             parent_id: raw.parent_id,
             references: Vec::new(),
+            loras: Vec::new(),
         })
     }
 }
@@ -1376,9 +1592,10 @@ fn raw_generation_from_row(row: &Row<'_>) -> rusqlite::Result<RawGeneration> {
         width: row.get(5)?,
         height: row.get(6)?,
         is_rgba: row.get(7)?,
-        created_at: row.get(8)?,
-        bin_id: row.get(9)?,
-        parent_id: row.get(10)?,
+        is_favorite: row.get(8)?,
+        created_at: row.get(9)?,
+        bin_id: row.get(10)?,
+        parent_id: row.get(11)?,
     })
 }
 
@@ -1390,6 +1607,7 @@ fn load_generation(connection: &Connection, id: i64) -> Result<Generation, Works
         .ok_or(WorkspaceError::GenerationNotFound)?;
     let mut generation = Generation::try_from(raw)?;
     generation.references = load_references(connection, id)?;
+    generation.loras = load_generation_loras(connection, id)?;
     Ok(generation)
 }
 
@@ -1431,6 +1649,84 @@ fn insert_references(
         .prepare("INSERT INTO generation_references (generation_id, ref_path) VALUES (?1, ?2)")?;
     for reference in references {
         statement.execute(params![generation_id, reference])?;
+    }
+    Ok(())
+}
+
+fn default_weight_clamp(value: f64) -> f64 {
+    value.clamp(-10.0, 10.0)
+}
+
+fn normalize_loras(loras: &[GenerationLora]) -> Result<Vec<GenerationLora>, WorkspaceError> {
+    let mut normalized: Vec<GenerationLora> = Vec::with_capacity(loras.len());
+    for lora in loras {
+        if lora.path.trim().is_empty() || lora.path.contains('\0') {
+            return Err(WorkspaceError::InvalidInput(
+                "LoRA paths cannot be empty.".to_string(),
+            ));
+        }
+        if !lora.weight.is_finite() || !(-10.0..=10.0).contains(&lora.weight) {
+            return Err(WorkspaceError::InvalidInput(
+                "LoRA weight must be between -10 and 10.".to_string(),
+            ));
+        }
+        if !normalized.iter().any(|existing| existing.path == lora.path) {
+            normalized.push(lora.clone());
+        }
+    }
+    Ok(normalized)
+}
+
+fn load_generation_loras(
+    connection: &Connection,
+    generation_id: i64,
+) -> Result<Vec<GenerationLora>, WorkspaceError> {
+    let mut statement = connection.prepare(
+        "SELECT lora_path, weight FROM generation_loras WHERE generation_id = ?1 ORDER BY rowid",
+    )?;
+    let rows = statement.query_map(params![generation_id], |row| {
+        Ok(GenerationLora {
+            path: row.get(0)?,
+            weight: row.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+fn load_lora_map(
+    connection: &Connection,
+) -> Result<HashMap<i64, Vec<GenerationLora>>, WorkspaceError> {
+    let mut statement = connection.prepare(
+        "SELECT generation_id, lora_path, weight FROM generation_loras ORDER BY generation_id, rowid",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            GenerationLora {
+                path: row.get(1)?,
+                weight: row.get(2)?,
+            },
+        ))
+    })?;
+
+    let mut loras: HashMap<i64, Vec<GenerationLora>> = HashMap::new();
+    for row in rows {
+        let (generation_id, lora) = row?;
+        loras.entry(generation_id).or_default().push(lora);
+    }
+    Ok(loras)
+}
+
+fn insert_generation_loras(
+    connection: &Connection,
+    generation_id: i64,
+    loras: &[GenerationLora],
+) -> Result<(), WorkspaceError> {
+    let mut statement = connection.prepare(
+        "INSERT INTO generation_loras (generation_id, lora_path, weight) VALUES (?1, ?2, ?3)",
+    )?;
+    for lora in loras {
+        statement.execute(params![generation_id, lora.path, lora.weight])?;
     }
     Ok(())
 }
@@ -1509,9 +1805,11 @@ mod tests {
             width: 1024,
             height: 1024,
             is_rgba: false,
+            is_favorite: false,
             bin_id: None,
             parent_id: None,
             references: Vec::new(),
+            loras: Vec::new(),
         }
     }
 
@@ -1544,7 +1842,7 @@ mod tests {
         tables.sort();
         assert_eq!(
             tables,
-            vec!["bins", "generation_references", "generations", "loras",]
+            vec!["bins", "generation_loras", "generation_references", "generations", "loras"]
         );
     }
 
@@ -1555,7 +1853,7 @@ mod tests {
         fs::create_dir_all(&root).expect("create workspace");
         Connection::open(root.join(STUDIO_DB_FILENAME))
             .expect("open database")
-            .pragma_update(None, "user_version", 2)
+            .pragma_update(None, "user_version", 99)
             .expect("set newer schema version");
 
         let manager = WorkspaceManager::new(
@@ -1569,8 +1867,8 @@ mod tests {
         assert!(matches!(
             error,
             WorkspaceError::UnsupportedSchema {
-                found: 2,
-                supported: 1
+                found: 99,
+                supported: 2
             }
         ));
     }
@@ -1831,8 +2129,13 @@ mod tests {
                     width: Some(1536),
                     height: Some(1024),
                     is_rgba: Some(false),
+                    is_favorite: Some(true),
                     bin_id: Some(None),
                     references: Some(vec!["/refs/three.png".to_string()]),
+                    loras: Some(vec![GenerationLora {
+                        path: "/loras/style.safetensors".to_string(),
+                        weight: 0.75,
+                    }]),
                 },
             )
             .expect("update generation");

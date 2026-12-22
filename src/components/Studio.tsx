@@ -143,6 +143,11 @@ function StudioWorkspace({
     setAspectRatio,
     isRgba,
     setIsRgba,
+    seedInput,
+    setSeedInput,
+    variationCount,
+    setVariationCount,
+    batchProgress,
     references,
     referenceNotice,
     addReferences,
@@ -177,10 +182,12 @@ function StudioWorkspace({
     binCreated,
     useGenerationAsReference,
     reusePrompt,
+    reusePromptAndSeed,
     openGenerationById,
     openBrush,
     generateFromBrush,
     generateFromPrompt,
+    stopGeneration,
     unloadNow,
     requestFreeVram,
     advancedSaved,
@@ -292,10 +299,15 @@ function StudioWorkspace({
         onAspectRatioChange={setAspectRatio}
         isRgba={isRgba}
         onTransparentChange={setIsRgba}
+        seedInput={seedInput}
+        onSeedInputChange={setSeedInput}
+        variationCount={variationCount}
+        onVariationCountChange={setVariationCount}
+        batchProgress={batchProgress}
         generationState={generation.state}
         canGenerate={prompt.trim().length > 0}
         onGenerate={() => void generateFromPrompt()}
-        onStop={() => void generation.cancel()}
+        onStop={() => void stopGeneration()}
       />
 
       {selectedGeneration !== null && (
@@ -335,6 +347,7 @@ function StudioWorkspace({
           referenceLimitReached={referenceLimitReached}
           onClose={() => setSelectedGeneration(null)}
           onReusePrompt={reusePrompt}
+          onReusePromptAndSeed={reusePromptAndSeed}
           onUseReference={useGenerationAsReference}
           onBrushEdit={openBrush}
           onChanged={refreshGallery}

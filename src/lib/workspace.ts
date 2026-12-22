@@ -30,6 +30,18 @@ export interface Bin {
 
 export type GenerationMode = "turbo" | "quality";
 
+export interface GenerationLora {
+  path: string;
+  weight: number;
+}
+
+export interface SavedLora {
+  id: number;
+  name: string;
+  path: string;
+  defaultWeight: number;
+}
+
 export interface Generation {
   id: number;
   filename: string;
@@ -39,10 +51,12 @@ export interface Generation {
   width: number;
   height: number;
   isRgba: boolean;
+  isFavorite: boolean;
   createdAt: string;
   binId: number | null;
   parentId: number | null;
   references: string[];
+  loras: GenerationLora[];
 }
 
 export interface NewGenerationInput {
@@ -53,9 +67,11 @@ export interface NewGenerationInput {
   width: number;
   height: number;
   isRgba?: boolean;
+  isFavorite?: boolean;
   binId?: number | null;
   parentId?: number | null;
   references?: string[];
+  loras?: GenerationLora[];
 }
 
 export interface GenerationChanges {
@@ -65,9 +81,11 @@ export interface GenerationChanges {
   width?: number;
   height?: number;
   isRgba?: boolean;
+  isFavorite?: boolean;
   /** Leave undefined to keep the current bin; null removes it from its bin. */
   binId?: number | null;
   references?: string[];
+  loras?: GenerationLora[];
 }
 
 export interface ListGenerationsInput {
@@ -180,8 +198,10 @@ export async function updateGeneration(
   if (changes.width !== undefined) cleaned.width = changes.width;
   if (changes.height !== undefined) cleaned.height = changes.height;
   if (changes.isRgba !== undefined) cleaned.isRgba = changes.isRgba;
+  if (changes.isFavorite !== undefined) cleaned.isFavorite = changes.isFavorite;
   if (changes.binId !== undefined) cleaned.binId = changes.binId;
   if (changes.references !== undefined) cleaned.references = changes.references;
+  if (changes.loras !== undefined) cleaned.loras = changes.loras;
 
   return invoke<Generation>("update_generation", { id, changes: cleaned });
 }
@@ -190,6 +210,36 @@ export async function deleteGeneration(
   input: DeleteGenerationInput,
 ): Promise<DeleteGenerationResult> {
   return invoke<DeleteGenerationResult>("delete_generation", { input });
+}
+
+export async function batchMoveGenerations(
+  ids: number[],
+  binId: number | null,
+): Promise<number> {
+  return invoke<number>("batch_move_generations", { ids, binId });
+}
+
+export async function batchDeleteGenerations(
+  ids: number[],
+  deleteFiles: boolean,
+): Promise<number> {
+  return invoke<number>("batch_delete_generations", { ids, deleteFiles });
+}
+
+export async function listLoras(): Promise<SavedLora[]> {
+  return invoke<SavedLora[]>("list_loras");
+}
+
+export async function saveLora(
+  name: string,
+  path: string,
+  defaultWeight: number,
+): Promise<SavedLora> {
+  return invoke<SavedLora>("save_lora", { name, path, defaultWeight });
+}
+
+export async function deleteLora(id: number): Promise<void> {
+  return invoke<void>("delete_lora", { id });
 }
 
 export async function ensureGenerationThumbnail(

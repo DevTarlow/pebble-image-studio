@@ -69,9 +69,16 @@ export function useStudioWorkspace({
   const [prompt, setPrompt] = useState("");
   const [aspectRatio, setAspectRatio] = useState<AspectRatioId>("1:1");
   const [isRgba, setIsRgba] = useState(false);
+  const [seedInput, setSeedInput] = useState("");
+  const [variationCount, setVariationCount] = useState<1 | 2 | 4>(1);
   const [references, setReferences] = useState<string[]>([]);
   const [referenceNotice, setReferenceNotice] = useState<string | null>(null);
   const [loras, setLoras] = useState<LoraAttachment[]>([]);
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
+  const batchCancelled = useRef(false);
 
   const [selectedGeneration, setSelectedGeneration] =
     useState<Generation | null>(null);
@@ -279,9 +286,20 @@ export function useStudioWorkspace({
     }
     setPrompt(target.prompt);
     setIsRgba(target.isRgba);
+    if (target.loras.length > 0 && !endpointActive) {
+      setLoras(target.loras.map((lora) => ({ path: lora.path, weight: lora.weight })));
+    }
     setSelectedGeneration(null);
     setPromptBarOpen(true, true);
     generation.clearFailure();
+  }
+
+  function reusePromptAndSeed(target: Generation) {
+    if (generating) {
+      return;
+    }
+    setSeedInput(String(target.seed));
+    reusePrompt(target);
   }
 
   async function openGenerationById(id: number) {
@@ -331,24 +349,60 @@ export function useStudioWorkspace({
     return result;
   }
 
+  function parseSeed(): number | null {
+    const trimmed = seedInput.trim();
+    if (trimmed.length === 0) {
+      return null;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isInteger(parsed) || parsed < 0) {
+      return null;
+    }
+    return parsed;
+  }
+
   async function generateFromPrompt() {
     if (generating || prompt.trim().length === 0) {
       return;
     }
     const dimensions = aspectRatioById(aspectRatio);
-    const input: GenerateImageInput = {
-      prompt: prompt.trim(),
-      width: dimensions.width,
-      height: dimensions.height,
-      isRgba,
-      binId: activeBinId,
-      referencePaths: references,
-      loras,
-    };
-    const result = await generation.generate(input);
-    if (result !== null) {
-      showResult(result);
+    const baseSeed = parseSeed();
+    const total = variationCount;
+    batchCancelled.current = false;
+
+    try {
+      for (let i = 0; i < total; i++) {
+        if (batchCancelled.current) {
+          break;
+        }
+        if (total > 1) {
+          setBatchProgress({ current: i + 1, total });
+        }
+        const input: GenerateImageInput = {
+          prompt: prompt.trim(),
+          width: dimensions.width,
+          height: dimensions.height,
+          seed: baseSeed !== null ? baseSeed + i : null,
+          isRgba,
+          binId: activeBinId,
+          referencePaths: references,
+          loras,
+        };
+        const result = await generation.generate(input);
+        if (result === null) {
+          break;
+        }
+        showResult(result);
+      }
+    } finally {
+      setBatchProgress(null);
+      batchCancelled.current = false;
     }
+  }
+
+  async function stopGeneration() {
+    batchCancelled.current = true;
+    await generation.cancel();
   }
 
   async function unloadNow() {
@@ -401,6 +455,11 @@ export function useStudioWorkspace({
     setAspectRatio,
     isRgba,
     setIsRgba,
+    seedInput,
+    setSeedInput,
+    variationCount,
+    setVariationCount,
+    batchProgress,
     references,
     referenceNotice,
     addReferences,
@@ -435,11 +494,13 @@ export function useStudioWorkspace({
     binCreated,
     useGenerationAsReference,
     reusePrompt,
+    reusePromptAndSeed,
     openGenerationById,
     openBrush,
     showResult,
     generateFromBrush,
     generateFromPrompt,
+    stopGeneration,
     unloadNow,
     requestFreeVram,
     advancedSaved,

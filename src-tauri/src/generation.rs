@@ -23,7 +23,7 @@ use crate::sidecar::{
     MINIMUM_LAUNCH_FREE_VRAM_BYTES, MINIMUM_NON_REF_FREE_VRAM_BYTES,
 };
 use crate::workspace::{
-    Generation, GenerationMode, NewGeneration, WorkspaceError, WorkspaceManager,
+    Generation, GenerationLora, GenerationMode, NewGeneration, WorkspaceError, WorkspaceManager,
 };
 
 const MAX_REFERENCE_BYTES: u64 = 64 * 1024 * 1024;
@@ -1200,12 +1200,17 @@ fn prepare_loras(
             Err(_) => true,
         };
         if needs_copy {
-            fs::copy(path, &destination).map_err(|_| {
-                GenerationError::InvalidInput(format!(
-                    "The LoRA file couldn't be staged for the engine: {}",
-                    lora.path
-                ))
-            })?;
+            // Prefer a hard link on the same volume to avoid duplicating large
+            // .safetensors weights; fall back to copying across filesystems.
+            let _ = fs::remove_file(&destination);
+            if fs::hard_link(path, &destination).is_err() {
+                fs::copy(path, &destination).map_err(|_| {
+                    GenerationError::InvalidInput(format!(
+                        "The LoRA file couldn't be staged for the engine: {}",
+                        lora.path
+                    ))
+                })?;
+            }
         }
 
         validated.push(SdLora {
@@ -1773,6 +1778,79 @@ fn next_image_filename(seed: i64) -> String {
     format!("pebble-{millis}-{counter:04x}-{seed_bits:08x}.png")
 }
 
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            if crc & 1 != 0 {
+                crc = (crc >> 1) ^ 0xedb8_8320;
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    !crc
+}
+
+/// Inserts a UTF-8 `iTXt` chunk with keyword `pebble` directly before `IEND`
+/// so saved PNGs stay self-describing without re-encoding pixel data.
+fn embed_png_metadata(bytes: &[u8], metadata_json: &str) -> Vec<u8> {
+    if bytes.len() < 8 || bytes[..8] != PNG_SIGNATURE {
+        return bytes.to_vec();
+    }
+
+    let mut offset = 8usize;
+    let mut iend_offset = None;
+    while offset + 8 <= bytes.len() {
+        let length = u32::from_be_bytes(match bytes[offset..offset + 4].try_into() {
+            Ok(arr) => arr,
+            Err(_) => return bytes.to_vec(),
+        }) as usize;
+        let chunk_type = &bytes[offset + 4..offset + 8];
+        let Some(chunk_end) = offset
+            .checked_add(8)
+            .and_then(|v| v.checked_add(length))
+            .and_then(|v| v.checked_add(4))
+        else {
+            return bytes.to_vec();
+        };
+        if chunk_end > bytes.len() {
+            return bytes.to_vec();
+        }
+        if chunk_type == b"IEND" {
+            iend_offset = Some(offset);
+            break;
+        }
+        offset = chunk_end;
+    }
+
+    let Some(insert_at) = iend_offset else {
+        return bytes.to_vec();
+    };
+
+    // iTXt layout: keyword\0 + compression_flag(0) + compression_method(0) +
+    // language_tag\0 + translated_keyword\0 + text(UTF-8)
+    let mut data = Vec::with_capacity(12 + metadata_json.len());
+    data.extend_from_slice(b"pebble\0\0\0\0\0");
+    data.extend_from_slice(metadata_json.as_bytes());
+
+    let chunk_type = b"iTXt";
+    let mut crc_input = Vec::with_capacity(4 + data.len());
+    crc_input.extend_from_slice(chunk_type);
+    crc_input.extend_from_slice(&data);
+    let checksum = crc32(&crc_input);
+
+    let mut output = Vec::with_capacity(bytes.len() + 12 + data.len());
+    output.extend_from_slice(&bytes[..insert_at]);
+    output.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    output.extend_from_slice(chunk_type);
+    output.extend_from_slice(&data);
+    output.extend_from_slice(&checksum.to_be_bytes());
+    output.extend_from_slice(&bytes[insert_at..]);
+    output
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn persist_generated_image(
     workspace: &WorkspaceManager,
@@ -1784,6 +1862,31 @@ async fn persist_generated_image(
     seed: i64,
     references: &[String],
 ) -> Result<Generation, GenerationError> {
+    let loras: Vec<GenerationLora> = input
+        .loras
+        .iter()
+        .map(|lora| GenerationLora {
+            path: lora.path.clone(),
+            weight: lora.weight,
+        })
+        .collect();
+    let metadata = serde_json::json!({
+        "app": "pebble-image-studio",
+        "version": env!("CARGO_PKG_VERSION"),
+        "prompt": prompt,
+        "mode": "turbo",
+        "model": "qwen-image-2.1-turbo-q4-k",
+        "seed": seed,
+        "width": png.width,
+        "height": png.height,
+        "isRgba": png.has_alpha,
+        "steps": sampling::TURBO_STEPS,
+        "cfg": sampling::TURBO_CFG_SCALE,
+        "sampler": sampling::SAMPLE_METHOD,
+        "references": references,
+        "loras": loras,
+    });
+    let tagged_bytes = embed_png_metadata(bytes, &metadata.to_string());
     let mut created = None;
 
     for _ in 0..12 {
@@ -1796,7 +1899,7 @@ async fn persist_generated_image(
             .await
         {
             Ok(mut file) => {
-                if let Err(error) = file.write_all(bytes).await {
+                if let Err(error) = file.write_all(&tagged_bytes).await {
                     drop(file);
                     let _ = tokio::fs::remove_file(&path).await;
                     return Err(GenerationError::ImageSave(error));
@@ -1829,9 +1932,11 @@ async fn persist_generated_image(
         width: png.width,
         height: png.height,
         is_rgba: png.has_alpha,
+        is_favorite: false,
         bin_id: input.bin_id,
         parent_id: input.parent_id,
         references: references.to_vec(),
+        loras,
     };
 
     let workspace_for_db = workspace.clone();
@@ -1875,6 +1980,7 @@ mod tests {
         bytes.extend_from_slice(&[0, 0, 0, 0]);
         bytes.extend_from_slice(&0u32.to_be_bytes());
         bytes.extend_from_slice(b"IEND");
+        bytes.extend_from_slice(&[0, 0, 0, 0]);
         bytes
     }
 
@@ -2593,10 +2699,11 @@ mod tests {
         assert!(generation.is_rgba);
         assert_eq!(generation.references, vec!["/refs/one.png"]);
         assert!(generation.filename.ends_with(".png"));
-        assert_eq!(
-            fs::read(workspace_root.join(&generation.filename)).expect("saved PNG"),
-            bytes
-        );
+        let saved = fs::read(workspace_root.join(&generation.filename)).expect("saved PNG");
+        assert!(saved.starts_with(&PNG_SIGNATURE));
+        assert!(saved.windows(6).any(|w| w == b"pebble"));
+        assert!(saved.windows(4).any(|w| w == b"iTXt"));
+        assert!(inspect_png(&saved).is_some());
         assert_eq!(
             workspace
                 .get_generation(generation.id)

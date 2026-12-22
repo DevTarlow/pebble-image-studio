@@ -20,7 +20,7 @@ use sidecar::{EngineStatus, SidecarManager, IDLE_TIMEOUT};
 use tauri::{AppHandle, Emitter, Manager, State};
 use workspace::{
     normalize_endpoint_url, AdvancedSettings, Bin, DeleteGenerationInput, DeleteGenerationResult,
-    Generation, GenerationChanges, ListGenerations, NewGeneration, WorkspaceError,
+    Generation, GenerationChanges, ListGenerations, NewGeneration, SavedLora, WorkspaceError,
     WorkspaceInspection, WorkspaceManager, WorkspaceOpenMode, WorkspaceSnapshot,
 };
 
@@ -355,6 +355,49 @@ async fn delete_generation(
 ) -> Result<DeleteGenerationResult, CommandError> {
     let workspace = workspace.inner().clone();
     run_workspace_task(move || workspace.delete_generation(input)).await
+}
+
+#[tauri::command]
+async fn batch_move_generations(
+    ids: Vec<i64>,
+    bin_id: Option<i64>,
+    workspace: State<'_, WorkspaceManager>,
+) -> Result<u64, CommandError> {
+    let workspace = workspace.inner().clone();
+    run_workspace_task(move || workspace.batch_move_generations(&ids, bin_id)).await
+}
+
+#[tauri::command]
+async fn batch_delete_generations(
+    ids: Vec<i64>,
+    delete_files: bool,
+    workspace: State<'_, WorkspaceManager>,
+) -> Result<u64, CommandError> {
+    let workspace = workspace.inner().clone();
+    run_workspace_task(move || workspace.batch_delete_generations(&ids, delete_files)).await
+}
+
+#[tauri::command]
+async fn list_loras(workspace: State<'_, WorkspaceManager>) -> Result<Vec<SavedLora>, CommandError> {
+    let workspace = workspace.inner().clone();
+    run_workspace_task(move || workspace.list_loras()).await
+}
+
+#[tauri::command]
+async fn save_lora(
+    name: String,
+    path: String,
+    default_weight: f64,
+    workspace: State<'_, WorkspaceManager>,
+) -> Result<SavedLora, CommandError> {
+    let workspace = workspace.inner().clone();
+    run_workspace_task(move || workspace.save_lora(&name, &path, default_weight)).await
+}
+
+#[tauri::command]
+async fn delete_lora(id: i64, workspace: State<'_, WorkspaceManager>) -> Result<(), CommandError> {
+    let workspace = workspace.inner().clone();
+    run_workspace_task(move || workspace.delete_lora(id)).await
 }
 
 #[tauri::command]
@@ -763,6 +806,11 @@ pub fn run() {
             create_generation,
             update_generation,
             delete_generation,
+            batch_move_generations,
+            batch_delete_generations,
+            list_loras,
+            save_lora,
+            delete_lora,
             ensure_generation_thumbnail,
             set_models_folder,
             inspect_models_folder,

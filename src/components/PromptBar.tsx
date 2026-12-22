@@ -15,6 +15,12 @@ import {
   type AspectRatioId,
   type LoraAttachment,
 } from "../lib/studio";
+import {
+  deleteLora,
+  listLoras,
+  saveLora,
+  type SavedLora,
+} from "../lib/workspace";
 import { GenerationStatus } from "./GenerationStatus";
 import { PromptHelpersPopover } from "./PromptHelpersPopover";
 
@@ -101,6 +107,11 @@ export function PromptBar({
   onAspectRatioChange,
   isRgba,
   onTransparentChange,
+  seedInput,
+  onSeedInputChange,
+  variationCount,
+  onVariationCountChange,
+  batchProgress,
   generationState,
   canGenerate,
   onGenerate,
@@ -125,6 +136,11 @@ export function PromptBar({
   onAspectRatioChange: (ratio: AspectRatioId) => void;
   isRgba: boolean;
   onTransparentChange: (value: boolean) => void;
+  seedInput: string;
+  onSeedInputChange: (value: string) => void;
+  variationCount: 1 | 2 | 4;
+  onVariationCountChange: (value: 1 | 2 | 4) => void;
+  batchProgress: { current: number; total: number } | null;
   generationState: ImageGenerationState;
   canGenerate: boolean;
   onGenerate: () => void;
@@ -132,6 +148,7 @@ export function PromptBar({
 }) {
   const [loraOpen, setLoraOpen] = useState(false);
   const [loraError, setLoraError] = useState<string | null>(null);
+  const [savedLoras, setSavedLoras] = useState<SavedLora[]>([]);
   const [pickerError, setPickerError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const loraContainer = useRef<HTMLDivElement>(null);
@@ -187,6 +204,17 @@ export function PromptBar({
       return;
     }
 
+    let alive = true;
+    void listLoras()
+      .then((rows) => {
+        if (alive) {
+          setSavedLoras(rows);
+        }
+      })
+      .catch(() => {
+        // Library listing is optional; picking files still works.
+      });
+
     function onPointerDown(event: PointerEvent) {
       if (
         loraContainer.current !== null &&
@@ -206,6 +234,7 @@ export function PromptBar({
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
+      alive = false;
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
@@ -292,6 +321,15 @@ export function PromptBar({
         if (!byPath.has(path)) {
           byPath.set(path, { path, weight: 1 });
         }
+        try {
+          const saved = await saveLora(fileNameFromPath(path), path, 1);
+          setSavedLoras((current) => [
+            ...current.filter((item) => item.id !== saved.id),
+            saved,
+          ]);
+        } catch {
+          // Saving to the library is best-effort; attachment still works.
+        }
       }
       onLorasChange([...byPath.values()]);
     } catch {
@@ -311,8 +349,31 @@ export function PromptBar({
     onLorasChange(loras.filter((lora) => lora.path !== path));
   }
 
+  function attachSavedLora(saved: SavedLora) {
+    if (loras.some((lora) => lora.path === saved.path)) {
+      return;
+    }
+    onLorasChange([...loras, { path: saved.path, weight: saved.defaultWeight }]);
+  }
+
+  async function removeSavedLora(id: number) {
+    try {
+      await deleteLora(id);
+      setSavedLoras((current) => current.filter((item) => item.id !== id));
+    } catch {
+      setLoraError("Could not remove that saved LoRA.");
+    }
+  }
+
   const generateDisabled = generating || !canGenerate;
-  const generateLabel = generating ? "Generating…" : "Generate";
+  const generateLabel =
+    generating && batchProgress !== null
+      ? `Generating ${batchProgress.current}/${batchProgress.total}…`
+      : generating
+        ? "Generating…"
+        : variationCount > 1
+          ? `Generate ${variationCount}`
+          : "Generate";
 
   if (!open) {
     const attachmentCount = references.length + loras.length;
@@ -430,13 +491,16 @@ export function PromptBar({
                     onGenerate();
                   }
                 }}
-                disabled={generating}
                 rows={2}
                 aria-label="Image prompt"
-                placeholder="Describe the image you want to make…"
-                className="min-h-[64px] max-h-40 w-full resize-none overflow-y-auto rounded-2xl border border-slate-200/80 bg-white/70 px-3.5 py-3 pr-16 text-sm leading-6 text-slate-900 placeholder:text-slate-400 focus:border-amber-500/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/15 disabled:opacity-60"
+                placeholder={
+                  generating
+                    ? "Draft your next prompt while this image generates…"
+                    : "Describe the image you want to make…"
+                }
+                className="min-h-[64px] max-h-40 w-full resize-none overflow-y-auto rounded-2xl border border-slate-200/80 bg-white/70 px-3.5 py-3 pr-16 text-sm leading-6 text-slate-900 placeholder:text-slate-400 focus:border-amber-500/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/15"
               />
-              {prompt.length > 0 && !generating && (
+              {prompt.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -508,6 +572,63 @@ export function PromptBar({
                 />
                 Transparent
               </button>
+
+              <label
+                title="Optional fixed seed for reproducible results (blank = random)"
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs text-slate-600 focus-within:border-amber-500/70 focus-within:ring-2 focus-within:ring-amber-500/15"
+              >
+                <span className="font-medium text-slate-500">Seed</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  value={seedInput}
+                  disabled={generating}
+                  onChange={(event) => {
+                    const digitsOnly = event.target.value.replace(/\D/g, "");
+                    onSeedInputChange(digitsOnly);
+                  }}
+                  placeholder="Random"
+                  aria-label="Seed"
+                  className="w-20 bg-transparent text-xs tabular-nums text-slate-900 placeholder:text-slate-400 focus:outline-none disabled:opacity-50"
+                />
+                {seedInput.length > 0 && !generating && (
+                  <button
+                    type="button"
+                    onClick={() => onSeedInputChange("")}
+                    aria-label="Clear seed (use random)"
+                    title="Use random seed"
+                    className="rounded-full p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                  >
+                    <svg
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      aria-hidden="true"
+                      className="size-3"
+                    >
+                      <path d="M4 4l8 8M12 4l-8 8" />
+                    </svg>
+                  </button>
+                )}
+              </label>
+
+              <select
+                aria-label="Number of variations"
+                title="Generate sequential variations (1 at a time to keep VRAM steady)"
+                value={variationCount}
+                disabled={generating}
+                onChange={(event) =>
+                  onVariationCountChange(Number(event.target.value) as 1 | 2 | 4)
+                }
+                className="h-9 rounded-full border border-slate-300/80 bg-white/70 px-2.5 text-xs font-medium tabular-nums text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+              >
+                <option value={1}>1×</option>
+                <option value={2}>2×</option>
+                <option value={4}>4×</option>
+              </select>
 
               <PromptHelpersPopover
                 prompt={prompt}
@@ -619,6 +740,46 @@ export function PromptBar({
                     >
                       Add LoRA file
                     </button>
+                    {savedLoras.some(
+                      (saved) => !loras.some((active) => active.path === saved.path),
+                    ) && (
+                      <div className="mt-3 border-t border-slate-200/80 pt-3">
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                          Saved in workspace
+                        </p>
+                        <ul className="mt-1.5 max-h-36 space-y-1 overflow-y-auto">
+                          {savedLoras
+                            .filter(
+                              (saved) =>
+                                !loras.some((active) => active.path === saved.path),
+                            )
+                            .map((saved) => (
+                              <li
+                                key={saved.id}
+                                className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/70 bg-white/60 px-2.5 py-1.5 text-xs"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => attachSavedLora(saved)}
+                                  title={saved.path}
+                                  className="min-w-0 flex-1 truncate text-left font-medium text-slate-700 hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                                >
+                                  + {saved.name}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void removeSavedLora(saved.id)}
+                                  aria-label={`Forget saved LoRA ${saved.name}`}
+                                  title="Remove from saved list"
+                                  className="shrink-0 rounded-full px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-slate-100 hover:text-red-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                                >
+                                  ×
+                                </button>
+                              </li>
+                            ))}
+                        </ul>
+                      </div>
+                    )}
                     {loraError !== null && (
                       <p role="alert" className="mt-2 text-[13px] text-red-700">
                         {loraError}

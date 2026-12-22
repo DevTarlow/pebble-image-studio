@@ -38,6 +38,7 @@ export function Lightbox({
   referenceLimitReached,
   onClose,
   onReusePrompt,
+  onReusePromptAndSeed,
   onUseReference,
   onBrushEdit,
   onChanged,
@@ -55,6 +56,7 @@ export function Lightbox({
   referenceLimitReached: boolean;
   onClose: () => void;
   onReusePrompt: (generation: Generation) => void;
+  onReusePromptAndSeed?: (generation: Generation) => void;
   onUseReference: (generation: Generation) => void;
   onBrushEdit: (generation: Generation) => void;
   onChanged: () => void;
@@ -392,6 +394,19 @@ export function Lightbox({
                 {formatCreatedAt(generation.createdAt)}
               </dd>
             </div>
+            {generation.loras.length > 0 && (
+              <div className="col-span-2">
+                <dt className="text-slate-400">LoRAs</dt>
+                <dd className="mt-0.5 font-medium text-slate-700">
+                  {generation.loras
+                    .map(
+                      (lora) =>
+                        `${fileNameFromPath(lora.path)} (${lora.weight.toFixed(2)})`,
+                    )
+                    .join(", ")}
+                </dd>
+              </div>
+            )}
             {generation.parentId !== null && (
               <div className="col-span-2">
                 <dt className="text-slate-400">Source</dt>
@@ -423,10 +438,27 @@ export function Lightbox({
                   ? "Wait for the current generation to finish."
                   : "Copy this prompt into the prompt bar"
               }
-              className="col-span-2 inline-flex items-center justify-center rounded-full bg-slate-900 px-4 py-2.5 text-xs font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:bg-slate-400"
+              className={`${
+                onReusePromptAndSeed !== undefined ? "col-span-1" : "col-span-2"
+              } inline-flex items-center justify-center rounded-full bg-slate-900 px-3 py-2.5 text-xs font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:bg-slate-400`}
             >
               Reuse Prompt
             </button>
+            {onReusePromptAndSeed !== undefined && (
+              <button
+                type="button"
+                disabled={actionsDisabled}
+                onClick={() => onReusePromptAndSeed(generation)}
+                title={
+                  actionsDisabled
+                    ? "Wait for the current generation to finish."
+                    : "Copy this prompt and lock its seed"
+                }
+                className={SMALL_SECONDARY}
+              >
+                + Seed
+              </button>
+            )}
             <button
               type="button"
               disabled={actionsDisabled || referenceLimitReached}
