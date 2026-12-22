@@ -87,6 +87,8 @@ pub struct GenerationProgressEvent {
     pub unit: Option<String>,
     pub elapsed_ms: Option<u64>,
     pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_data_url: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -623,6 +625,7 @@ where
         unit: None,
         elapsed_ms: None,
         message: None,
+        preview_data_url: None,
     });
 
     let (base_url, loras) = if let Some(endpoint) = external_endpoint {
@@ -810,6 +813,7 @@ fn build_smoke_request() -> SdImageRequest {
         lora: Vec::new(),
         output_format: "png",
         preview: "none",
+        preview_interval: None,
     }
 }
 
@@ -1277,6 +1281,8 @@ struct SdImageRequest {
     lora: Vec<SdLora>,
     output_format: &'static str,
     preview: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preview_interval: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1358,7 +1364,8 @@ fn build_api_request(
         },
         lora: loras.to_vec(),
         output_format: "png",
-        preview: "none",
+        preview: "proj",
+        preview_interval: Some(1),
     }
 }
 
@@ -1374,9 +1381,19 @@ struct JobResponse {
     #[serde(default)]
     progress: Option<JobProgress>,
     #[serde(default)]
+    preview: Option<JobPreview>,
+    #[serde(default)]
     result: Option<JobResult>,
     #[serde(default)]
     error: Option<JobError>,
+}
+
+#[derive(Debug, Deserialize)]
+struct JobPreview {
+    #[serde(default)]
+    b64_json: Option<String>,
+    #[serde(default)]
+    step: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1538,6 +1555,7 @@ where
     let _registration = active_job.register(&client.base_url, &job_id);
     let deadline = Instant::now() + MAX_JOB_DURATION;
     let mut last_progress_key = String::new();
+    let mut last_preview_step: Option<u32> = None;
     let mut network_failures = 0;
 
     loop {
@@ -1549,10 +1567,26 @@ where
             Ok(job) => {
                 network_failures = 0;
 
+                let mut preview_data_url = None;
+                if let Some(preview) = &job.preview {
+                    if let (Some(step), Some(b64)) = (preview.step, preview.b64_json.as_deref()) {
+                        if !b64.is_empty() && last_preview_step != Some(step) {
+                            last_preview_step = Some(step);
+                            preview_data_url = Some(if b64.starts_with("data:") {
+                                b64.to_string()
+                            } else {
+                                format!("data:image/png;base64,{b64}")
+                            });
+                        }
+                    }
+                }
+
                 if let Some(progress_update) = &job.progress {
                     let key = progress_key(progress_update);
-                    if key != last_progress_key {
-                        progress(progress_event(&job.id, progress_update));
+                    if key != last_progress_key || preview_data_url.is_some() {
+                        let mut event = progress_event(&job.id, progress_update);
+                        event.preview_data_url = preview_data_url;
+                        progress(event);
                         last_progress_key = key;
                     }
                 }
@@ -1617,6 +1651,7 @@ fn progress_event(job_id: &str, progress: &JobProgress) -> GenerationProgressEve
         unit: progress.unit.clone(),
         elapsed_ms: progress.elapsed_ms,
         message: None,
+        preview_data_url: None,
     }
 }
 
@@ -2623,7 +2658,8 @@ mod tests {
         let sent = server.request_body.recv().expect("submission body");
         let sent: Value = serde_json::from_str(&sent).expect("submission JSON");
         assert_eq!(sent["sample_params"]["sample_steps"], 8);
-        assert_eq!(sent["preview"], "none");
+        assert_eq!(sent["preview"], "proj");
+        assert_eq!(sent["preview_interval"], 1);
 
         let updates = updates.lock().expect("updates lock");
         assert!(updates.iter().any(|event| {

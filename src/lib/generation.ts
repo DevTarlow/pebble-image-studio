@@ -32,6 +32,7 @@ export interface GenerationProgressEvent {
   unit: string | null;
   elapsedMs: number | null;
   message: string | null;
+  previewDataUrl?: string | null;
 }
 
 export interface EngineStatus {
