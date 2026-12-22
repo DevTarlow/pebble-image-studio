@@ -25,6 +25,11 @@ import {
   type Bin,
   type WorkspaceSnapshot,
 } from "../lib/workspace";
+import {
+  applyThemePreference,
+  loadThemePreference,
+  type ThemePreference,
+} from "../lib/theme";
 import { APP_VERSION } from "../lib/ui";
 import { InlineError } from "./InlineError";
 import { Modal } from "./Modal";
@@ -236,6 +241,62 @@ function bytesToGiB(bytes: number): number {
 
 function formatGiB(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+function ThemeSelector() {
+  const [preference, setPreference] = useState<ThemePreference>(() =>
+    loadThemePreference(),
+  );
+  const [systemDark, setSystemDark] = useState(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches
+      : false,
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  function selectTheme(next: ThemePreference) {
+    setPreference(next);
+    applyThemePreference(next);
+  }
+
+  const options: { id: ThemePreference; label: string }[] = [
+    { id: "system", label: `System (${systemDark ? "Dark" : "Light"})` },
+    { id: "light", label: "Light" },
+    { id: "dark", label: "Dark" },
+  ];
+
+  return (
+    <div className="mt-4">
+      <p className="text-xs font-medium text-slate-500">Appearance</p>
+      <div
+        role="group"
+        aria-label="Theme preference"
+        className="mt-1.5 inline-flex flex-wrap items-center gap-1 rounded-full border border-slate-300/80 bg-white/70 p-0.5"
+      >
+        {options.map((option) => (
+          <button
+            key={option.id}
+            type="button"
+            aria-pressed={preference === option.id}
+            onClick={() => selectTheme(option.id)}
+            className={`h-8 rounded-full px-3 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+              preference === option.id
+                ? "bg-slate-900 text-slate-50"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function LiveMemoryDiagnostics() {
@@ -762,6 +823,7 @@ export function SettingsModal({
                 {gpuName ?? "No supported GPU detected"} · {profile.label}
               </p>
               <LiveMemoryDiagnostics />
+              <ThemeSelector />
             </div>
             <WorkspaceSettings
               workspacePath={workspacePath}

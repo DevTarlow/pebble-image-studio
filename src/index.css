@@ -1,25 +1,32 @@
 @import "tailwindcss";
 
 @theme {
-  /* Semantic surface tokens. Cool gallery-neutral surfaces let generated
-     images carry the color; amber stays as the single warm brand accent
-     and the pebble mark keeps its warm brand colors in every theme.
-     Dark mode is deliberately deferred until it can be visually qualified
-     (AGENTS.md verification standards); these tokens are structured so
-     dark values can be added per token later. */
-  --color-canvas: #f3f5f7;
-  --color-surface: #fbfcfd;
-  --color-raised: #ffffff;
-  --color-shell-glow: #e2e8f0;
-  --color-brush-deck: #e9edf1;
-  --color-prompt-from: #e8edf2;
-  --color-prompt-via: #f1f4f7;
-  --color-brand-ink: #3e352c;
-  --color-brand-pebble: #f3e9db;
+  /* Semantic surface tokens adapted automatically via light-dark() so
+     both light and dark themes keep neutral gallery backdrops that let
+     generated images carry the color while amber stays the single accent. */
+  --color-canvas: light-dark(#f3f5f7, #14171a);
+  --color-surface: light-dark(#fbfcfd, #1b1f24);
+  --color-raised: light-dark(#ffffff, #22272e);
+  --color-shell-glow: light-dark(#e2e8f0, #0d1013);
+  --color-brush-deck: light-dark(#e9edf1, #101317);
+  --color-prompt-from: light-dark(#e8edf2, #14171a);
+  --color-prompt-via: light-dark(#f1f4f7, #181c21);
+  --color-brand-ink: light-dark(#3e352c, #f3e9db);
+  --color-brand-pebble: light-dark(#f3e9db, #3e352c);
 }
 
 @layer base {
   :root {
+    color-scheme: light dark;
+    accent-color: light-dark(#b45309, #f59e0b);
+    scrollbar-color: light-dark(#94a3b8, #4b5563) light-dark(#e2e8f0, #1b1f24);
+  }
+
+  :root:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  :root:has(> head > meta[name="color-scheme"][content="light"]) {
     color-scheme: light;
   }
 
@@ -33,6 +40,7 @@
     min-width: 320px;
     margin: 0;
     background-color: var(--color-canvas);
+    color: light-dark(#0f172a, #e2e8f0);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -44,6 +52,50 @@
   button:disabled {
     cursor: default;
   }
+}
+
+/* Invert neutral Tailwind surface & text utility tokens when the page
+   resolves to dark mode (either via explicit meta override or OS default). */
+@media (prefers-color-scheme: dark) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    --color-white: #22272e;
+    --color-slate-50: #1b1f24;
+    --color-slate-100: #252b33;
+    --color-slate-200: #333a45;
+    --color-slate-300: #444d5a;
+    --color-slate-400: #8b95a5;
+    --color-slate-500: #a0aab8;
+    --color-slate-600: #c0c8d4;
+    --color-slate-700: #d5dce6;
+    --color-slate-800: #e5e9f0;
+    --color-slate-900: #f1f5f9;
+    --color-slate-950: #f8fafc;
+    --color-amber-50: #2d2417;
+    --color-amber-100: #3b2e1b;
+    --color-amber-200: #523e21;
+    --color-amber-900: #fde68a;
+    --color-amber-950: #fef3c7;
+  }
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  --color-white: #22272e;
+  --color-slate-50: #1b1f24;
+  --color-slate-100: #252b33;
+  --color-slate-200: #333a45;
+  --color-slate-300: #444d5a;
+  --color-slate-400: #8b95a5;
+  --color-slate-500: #a0aab8;
+  --color-slate-600: #c0c8d4;
+  --color-slate-700: #d5dce6;
+  --color-slate-800: #e5e9f0;
+  --color-slate-900: #f1f5f9;
+  --color-slate-950: #f8fafc;
+  --color-amber-50: #2d2417;
+  --color-amber-100: #3b2e1b;
+  --color-amber-200: #523e21;
+  --color-amber-900: #fde68a;
+  --color-amber-950: #fef3c7;
 }
 
 @layer components {

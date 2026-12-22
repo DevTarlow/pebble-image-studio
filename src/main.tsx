@@ -3,7 +3,10 @@ import { createRoot } from "react-dom/client";
 
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { initializeTheme } from "./lib/theme";
 import "./index.css";
+
+initializeTheme();
 
 const rootElement = document.getElementById("root");
 
