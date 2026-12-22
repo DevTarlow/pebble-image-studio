@@ -131,6 +131,21 @@ export async function openWorkspaceFolder(): Promise<void> {
   return invoke<void>("open_workspace_folder");
 }
 
+export async function revealWorkspaceFile(filename: string): Promise<void> {
+  return invoke<void>("reveal_workspace_file", { filename });
+}
+
+export async function saveGenerationAs(
+  filename: string,
+  destination: string,
+): Promise<void> {
+  return invoke<void>("save_generation_as", { filename, destination });
+}
+
+export async function savePastedReference(bytes: number[]): Promise<string> {
+  return invoke<string>("save_pasted_reference", { bytes });
+}
+
 export async function openModelsFolder(): Promise<void> {
   return invoke<void>("open_models_folder");
 }

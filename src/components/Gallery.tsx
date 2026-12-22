@@ -12,7 +12,8 @@ import { copyImageFileToClipboard } from "../lib/clipboard";
 import { describeCommandFailure, type CommandFailure } from "../lib/errors";
 import { GENERATION_DRAG_TYPE, joinPath } from "../lib/studio";
 import {
-  deleteGeneration,
+  batchDeleteGenerations,
+  batchMoveGenerations,
   ensureGenerationThumbnail,
   updateGeneration,
   type Bin,
@@ -105,6 +106,7 @@ function GalleryCard({
   selectionActive,
   selected,
   onToggleSelect,
+  onToggleFavorite,
   onOpen,
   onReusePrompt,
   onUseReference,
@@ -121,6 +123,7 @@ function GalleryCard({
   selectionActive: boolean;
   selected: boolean;
   onToggleSelect: (id: number) => void;
+  onToggleFavorite: (generation: Generation) => void;
   onOpen: (generation: Generation) => void;
   onReusePrompt: (generation: Generation) => void;
   onUseReference: (generation: Generation) => void;
@@ -271,6 +274,36 @@ function GalleryCard({
             className="size-4 accent-amber-700"
           />
         </label>
+
+        <button
+          type="button"
+          onClick={() => onToggleFavorite(generation)}
+          aria-pressed={generation.isFavorite}
+          aria-label={
+            generation.isFavorite
+              ? `Unstar image: ${preview}`
+              : `Star image: ${preview}`
+          }
+          title={generation.isFavorite ? "Remove from starred" : "Star image"}
+          className={`absolute left-10 top-2 z-10 flex size-7 items-center justify-center rounded-full bg-white/90 shadow-sm transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+            generation.isFavorite
+              ? "text-amber-500 opacity-100"
+              : "pointer-events-none text-slate-400 opacity-0 hover:text-amber-500 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"
+          }`}
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill={generation.isFavorite ? "currentColor" : "none"}
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            className="size-3.5"
+          >
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+          </svg>
+        </button>
 
         {binName !== null && (
           <span className="pointer-events-none absolute right-2 top-2 z-10 inline-flex max-w-[65%] items-center gap-1 rounded-full bg-white/95 py-1 pl-2 pr-2.5 text-[11px] font-medium text-slate-700 shadow-sm transition-opacity duration-200 group-hover:opacity-0 group-focus-within:opacity-0">
@@ -498,6 +531,10 @@ export function Gallery({
   const [sort, setSort] = useState<GallerySort>(() =>
     loadPreference(SORT_STORAGE_KEY, "newest", GALLERY_SORTS),
   );
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterFavorites, setFilterFavorites] = useState(false);
+  const [filterTransparent, setFilterTransparent] = useState(false);
+  const [filterEdits, setFilterEdits] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<number>>(
     new Set<number>(),
   );
@@ -513,7 +550,7 @@ export function Gallery({
 
   useEffect(() => {
     setPage(1);
-  }, [activeBinId, sort]);
+  }, [activeBinId, sort, searchQuery, filterFavorites, filterTransparent, filterEdits]);
 
   useEffect(() => {
     setSelectedIds(new Set<number>());
@@ -534,10 +571,34 @@ export function Gallery({
 
   const selectionActive = selectedIds.size > 0;
   const binNames = new Map(bins.map((bin) => [bin.id, bin.name]));
-  const ordered = useMemo(
-    () => (sort === "oldest" ? [...generations].reverse() : generations),
-    [generations, sort],
-  );
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 ||
+    filterFavorites ||
+    filterTransparent ||
+    filterEdits;
+  const ordered = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    const filtered = generations.filter((entry) => {
+      if (filterFavorites && !entry.isFavorite) {
+        return false;
+      }
+      if (filterTransparent && !entry.isRgba) {
+        return false;
+      }
+      if (filterEdits && entry.parentId === null) {
+        return false;
+      }
+      if (
+        query.length > 0 &&
+        !entry.prompt.toLowerCase().includes(query) &&
+        !String(entry.seed).includes(query)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return sort === "oldest" ? [...filtered].reverse() : filtered;
+  }, [generations, sort, searchQuery, filterFavorites, filterTransparent, filterEdits]);
   const totalPages = Math.max(
     1,
     Math.ceil(ordered.length / GALLERY_PAGE_SIZE),
@@ -644,6 +705,15 @@ export function Gallery({
     });
   }
 
+  async function toggleFavorite(target: Generation) {
+    try {
+      await updateGeneration(target.id, { isFavorite: !target.isFavorite });
+      onChanged();
+    } catch (error: unknown) {
+      setMoveFailure(describeCommandFailure(error));
+    }
+  }
+
   async function moveSelectedToBucket(value: string) {
     if (value === "" || selectedIds.size === 0 || movingSelected) {
       return;
@@ -653,13 +723,10 @@ export function Gallery({
     setMoveTarget("");
     setMoveFailure(null);
     let moved = 0;
-    for (const id of [...selectedIds]) {
-      try {
-        await updateGeneration(id, { binId: targetBinId });
-        moved += 1;
-      } catch (error: unknown) {
-        setMoveFailure(describeCommandFailure(error));
-      }
+    try {
+      moved = await batchMoveGenerations([...selectedIds], targetBinId);
+    } catch (error: unknown) {
+      setMoveFailure(describeCommandFailure(error));
     }
     setMovingSelected(false);
     if (moved > 0) {
@@ -672,13 +739,11 @@ export function Gallery({
     setDeleting(true);
     setDeleteFailure(null);
     let failed = false;
-    for (const id of [...selectedIds]) {
-      try {
-        await deleteGeneration({ id, deleteFile: true });
-      } catch (error: unknown) {
-        failed = true;
-        setDeleteFailure(describeCommandFailure(error));
-      }
+    try {
+      await batchDeleteGenerations([...selectedIds], true);
+    } catch (error: unknown) {
+      failed = true;
+      setDeleteFailure(describeCommandFailure(error));
     }
     setDeleting(false);
     setSelectedIds(new Set<number>());
@@ -918,6 +983,75 @@ export function Gallery({
           <InlineError failure={moveFailure} />
         </div>
       )}
+      {!selectionActive && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Search prompts or seeds…"
+            aria-label="Search gallery prompts or seeds"
+            className="h-8 w-full min-w-44 max-w-xs rounded-full border border-slate-300/80 bg-white/75 px-3.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-amber-500/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/15"
+          />
+          <button
+            type="button"
+            aria-pressed={filterFavorites}
+            onClick={() => setFilterFavorites((v) => !v)}
+            className={`h-8 rounded-full border px-3 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+              filterFavorites
+                ? "border-amber-400/80 bg-amber-50 text-amber-950"
+                : "border-slate-300/80 bg-white/70 text-slate-600 hover:border-slate-400 hover:text-slate-900"
+            }`}
+          >
+            ★ Starred
+          </button>
+          <button
+            type="button"
+            aria-pressed={filterTransparent}
+            onClick={() => setFilterTransparent((v) => !v)}
+            className={`h-8 rounded-full border px-3 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+              filterTransparent
+                ? "border-amber-400/80 bg-amber-50 text-amber-950"
+                : "border-slate-300/80 bg-white/70 text-slate-600 hover:border-slate-400 hover:text-slate-900"
+            }`}
+          >
+            Transparent
+          </button>
+          <button
+            type="button"
+            aria-pressed={filterEdits}
+            onClick={() => setFilterEdits((v) => !v)}
+            className={`h-8 rounded-full border px-3 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+              filterEdits
+                ? "border-amber-400/80 bg-amber-50 text-amber-950"
+                : "border-slate-300/80 bg-white/70 text-slate-600 hover:border-slate-400 hover:text-slate-900"
+            }`}
+          >
+            Brush edits
+          </button>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery("");
+                setFilterFavorites(false);
+                setFilterTransparent(false);
+                setFilterEdits(false);
+              }}
+              className="rounded-full px-2.5 py-1 text-xs font-medium text-slate-500 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      )}
+      {hasActiveFilters && ordered.length === 0 ? (
+        <div className="rounded-3xl border border-dashed border-slate-300/90 bg-surface/60 px-6 py-12 text-center">
+          <p className="text-sm font-medium text-slate-700">
+            No images match your current search or filters.
+          </p>
+        </div>
+      ) : (
       <div
         ref={gridRef}
         className="grid gap-3"
@@ -942,6 +1076,7 @@ export function Gallery({
             selectionActive={selectionActive}
             selected={selectedIds.has(generation.id)}
             onToggleSelect={toggleSelect}
+            onToggleFavorite={(target) => void toggleFavorite(target)}
             onOpen={onOpen}
             onReusePrompt={onReusePrompt}
             onUseReference={onUseReference}
@@ -951,6 +1086,7 @@ export function Gallery({
           />
         ))}
       </div>
+      )}
       {totalPages > 1 && (
         <div className="mt-5 flex items-center justify-center gap-3">
           <button

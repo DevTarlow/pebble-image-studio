@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 
 import { copyImageFileToClipboard } from "../lib/clipboard";
 import {
@@ -14,7 +15,9 @@ import {
 } from "../lib/studio";
 import {
   deleteGeneration,
-  openWorkspaceFolder,
+  getGeneration,
+  revealWorkspaceFile,
+  saveGenerationAs,
   updateGeneration,
   type Bin,
   type Generation,
@@ -66,10 +69,14 @@ export function Lightbox({
     generation.binId === null ? "unfiled" : String(generation.binId),
   );
   const [moveNotice, setMoveNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"move" | "delete" | "folder" | null>(null);
+  const [busy, setBusy] = useState<"move" | "delete" | "folder" | "save" | "fav" | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [failure, setFailure] = useState<CommandFailure | null>(null);
   const [imageFailed, setImageFailed] = useState(false);
+  const [backdrop, setBackdrop] = useState<"checker" | "light" | "dark">("checker");
+  const [parentGen, setParentGen] = useState<Generation | null>(null);
+  const [compareActive, setCompareActive] = useState(false);
+  const [comparePos, setComparePos] = useState(50);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">(
     "idle",
   );
@@ -91,7 +98,25 @@ export function Lightbox({
     setImageFailed(false);
     setCopyStatus("idle");
     setCopiedField(null);
-  }, [generation.id]);
+    setCompareActive(false);
+    setComparePos(50);
+    setParentGen(null);
+    if (generation.parentId !== null) {
+      let alive = true;
+      void getGeneration(generation.parentId)
+        .then((parent) => {
+          if (alive) {
+            setParentGen(parent);
+          }
+        })
+        .catch(() => {
+          // Parent may have been deleted; ignore quietly.
+        });
+      return () => {
+        alive = false;
+      };
+    }
+  }, [generation.id, generation.parentId]);
 
   useEffect(() => {
     setMoveTarget(
@@ -199,7 +224,45 @@ export function Lightbox({
     setBusy("folder");
     setFailure(null);
     try {
-      await openWorkspaceFolder();
+      await revealWorkspaceFile(generation.filename);
+    } catch (error: unknown) {
+      setFailure(describeCommandFailure(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleSaveAs() {
+    setBusy("save");
+    setFailure(null);
+    try {
+      const destination = await saveDialog({
+        title: "Save copy of image",
+        defaultPath: generation.filename,
+        filters: [{ name: "PNG Image", extensions: ["png"] }],
+      });
+      if (destination !== null) {
+        await saveGenerationAs(generation.filename, destination);
+      }
+    } catch (error: unknown) {
+      setFailure(describeCommandFailure(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function toggleFavorite() {
+    if (busy !== null) {
+      return;
+    }
+    setBusy("fav");
+    setFailure(null);
+    try {
+      const updated = await updateGeneration(generation.id, {
+        isFavorite: !generation.isFavorite,
+      });
+      onUpdated(updated);
+      onChanged();
     } catch (error: unknown) {
       setFailure(describeCommandFailure(error));
     } finally {
@@ -259,9 +322,56 @@ export function Lightbox({
       <div className="grid md:grid-cols-[minmax(0,1fr)_20rem]">
         <div
           className={`${
-            generation.isRgba ? "checkerboard" : "bg-slate-100/90"
+            generation.isRgba
+              ? backdrop === "dark"
+                ? "bg-slate-900"
+                : backdrop === "light"
+                  ? "bg-white"
+                  : "checkerboard"
+              : "bg-slate-100/90"
           } relative flex min-h-[22rem] items-center justify-center p-4 md:min-h-[34rem]`}
         >
+          {(generation.isRgba || parentGen !== null) && !imageFailed && (
+            <div className="absolute left-3 top-3 z-20 flex flex-wrap items-center gap-1.5">
+              {generation.isRgba && (
+                <div
+                  role="group"
+                  aria-label="Transparency backdrop"
+                  className="flex items-center rounded-full border border-slate-300/80 bg-white/95 p-0.5 text-[11px] font-medium shadow-sm"
+                >
+                  {(["checker", "light", "dark"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={backdrop === mode}
+                      onClick={() => setBackdrop(mode)}
+                      className={`rounded-full px-2 py-0.5 capitalize transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+                        backdrop === mode
+                          ? "bg-slate-900 text-white"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {mode}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {parentGen !== null && (
+                <button
+                  type="button"
+                  aria-pressed={compareActive}
+                  onClick={() => setCompareActive((v) => !v)}
+                  className={`rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+                    compareActive
+                      ? "border-amber-500 bg-amber-50 text-amber-950"
+                      : "border-slate-300/80 bg-white/95 text-slate-700 hover:bg-white"
+                  }`}
+                >
+                  {compareActive ? "Exit compare" : "Compare original"}
+                </button>
+              )}
+            </div>
+          )}
           {onPrev !== undefined && (
             <button
               type="button"
@@ -288,6 +398,48 @@ export function Lightbox({
             <p className="max-w-xs text-center text-sm text-slate-600">
               This PNG is missing from the workspace folder.
             </p>
+          ) : compareActive && parentGen !== null ? (
+            <div className="relative flex flex-col items-center gap-3">
+              <div className="relative overflow-hidden rounded-xl shadow-[0_18px_45px_-20px_rgba(30,22,12,0.55)]">
+                <img
+                  src={convertFileSrc(joinPath(workspacePath, generation.filename))}
+                  alt={generation.prompt}
+                  width={generation.width}
+                  height={generation.height}
+                  className="block max-h-[62vh] w-auto max-w-full object-contain"
+                />
+                <div
+                  className="pointer-events-none absolute inset-0 overflow-hidden"
+                  style={{ clipPath: `inset(0 ${100 - comparePos}% 0 0)` }}
+                >
+                  <img
+                    src={convertFileSrc(joinPath(workspacePath, parentGen.filename))}
+                    alt="Original before edit"
+                    width={parentGen.width}
+                    height={parentGen.height}
+                    className="block h-full w-full object-contain"
+                  />
+                </div>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow-[0_0_6px_rgba(0,0,0,0.6)]"
+                  style={{ left: `${comparePos}%` }}
+                />
+              </div>
+              <label className="flex items-center gap-2 rounded-full border border-slate-300/80 bg-white/95 px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-sm">
+                <span>Before</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={comparePos}
+                  onChange={(event) => setComparePos(Number(event.target.value))}
+                  aria-label="Before and after split position"
+                  className="w-40 accent-amber-700"
+                />
+                <span>After</span>
+              </label>
+            </div>
           ) : (
             <img
               src={convertFileSrc(joinPath(workspacePath, generation.filename))}
@@ -515,14 +667,35 @@ export function Lightbox({
           {failure !== null && <InlineError failure={failure} />}
 
           <div className="border-t border-slate-200/70 pt-4">
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={() => void openFolder()}
-              className={`${SMALL_SECONDARY} w-full`}
-            >
-              {busy === "folder" ? "Opening folder…" : "Open in Folder"}
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void toggleFavorite()}
+                aria-pressed={generation.isFavorite}
+                className={`${SMALL_SECONDARY} col-span-2 ${
+                  generation.isFavorite ? "border-amber-400/80 bg-amber-50 text-amber-950" : ""
+                }`}
+              >
+                {generation.isFavorite ? "★ Starred" : "☆ Star image"}
+              </button>
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void openFolder()}
+                className={SMALL_SECONDARY}
+              >
+                {busy === "folder" ? "Opening…" : "Reveal"}
+              </button>
+              <button
+                type="button"
+                disabled={busy !== null || imageFailed}
+                onClick={() => void handleSaveAs()}
+                className={SMALL_SECONDARY}
+              >
+                {busy === "save" ? "Saving…" : "Save As…"}
+              </button>
+            </div>
 
             <label className="mt-4 block text-xs font-medium text-slate-500">
               Bucket

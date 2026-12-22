@@ -614,6 +614,146 @@ async fn open_workspace_folder(workspace: State<'_, WorkspaceManager>) -> Result
 }
 
 #[tauri::command]
+async fn reveal_workspace_file(
+    filename: String,
+    workspace: State<'_, WorkspaceManager>,
+) -> Result<(), CommandError> {
+    let workspace = workspace.inner().clone();
+    workspace::validate_png_filename(&filename).map_err(CommandError::from)?;
+    let folder = run_workspace_task(move || workspace.workspace_directory()).await?;
+    let file_path = folder.join(&filename);
+    if !file_path.is_file() {
+        return open_folder(&folder).map_err(|_| {
+            CommandError::new(
+                "openFolderFailed",
+                "We couldn't open the workspace folder.",
+                None,
+            )
+        });
+    }
+    reveal_file(&file_path, &folder).map_err(|_| {
+        CommandError::new(
+            "openFolderFailed",
+            "We couldn't reveal that image in your file manager.",
+            Some("Try opening the workspace folder instead.".to_string()),
+        )
+    })
+}
+
+fn reveal_file(file: &Path, fallback_folder: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let mut child = Command::new("explorer.exe")
+            .arg(format!("/select,{}", file.display()))
+            .spawn()?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let uri = format!("file://{}", file.display());
+        let dbus = Command::new("dbus-send")
+            .args([
+                "--session",
+                "--print-reply",
+                "--dest=org.freedesktop.FileManager1",
+                "--type=method_call",
+                "/org/freedesktop/FileManager1",
+                "org.freedesktop.FileManager1.ShowItems",
+                &format!("array:string:{uri}"),
+                "string:",
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        if dbus.is_ok_and(|status| status.success()) {
+            return Ok(());
+        }
+        return open_folder(fallback_folder);
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = file;
+        open_folder(fallback_folder)
+    }
+}
+
+#[tauri::command]
+async fn save_generation_as(
+    filename: String,
+    destination: String,
+    workspace: State<'_, WorkspaceManager>,
+) -> Result<(), CommandError> {
+    let workspace = workspace.inner().clone();
+    workspace::validate_png_filename(&filename).map_err(CommandError::from)?;
+    let folder = run_workspace_task(move || workspace.workspace_directory()).await?;
+    let source = folder.join(&filename);
+    let dest = PathBuf::from(&destination);
+    if !source.is_file() {
+        return Err(CommandError::new(
+            "fileMissing",
+            "That PNG is no longer in the workspace folder.",
+            None,
+        ));
+    }
+    tokio::fs::copy(&source, &dest).await.map_err(|_| {
+        CommandError::new(
+            "saveAsFailed",
+            "We couldn't save a copy of that image to the chosen location.",
+            Some("Check that the destination folder is writable and try again.".to_string()),
+        )
+    })?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn save_pasted_reference(
+    app: AppHandle,
+    bytes: Vec<u8>,
+) -> Result<String, CommandError> {
+    const MAX_PASTED_BYTES: usize = 32 * 1024 * 1024;
+    if bytes.is_empty() || bytes.len() > MAX_PASTED_BYTES {
+        return Err(CommandError::new(
+            "invalidPastedImage",
+            "That pasted image couldn't be used.",
+            Some("Paste a PNG, JPEG, or WebP image under 32 MB.".to_string()),
+        ));
+    }
+    let cache_dir = app.path().app_cache_dir().map_err(|_| {
+        CommandError::new(
+            "pastedReferenceFailed",
+            "Pebble couldn't prepare a folder for the pasted image.",
+            None,
+        )
+    })?;
+    let refs_dir = cache_dir.join("pasted-refs");
+    tokio::fs::create_dir_all(&refs_dir).await.map_err(|_| {
+        CommandError::new(
+            "pastedReferenceFailed",
+            "Pebble couldn't save the pasted image.",
+            None,
+        )
+    })?;
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let path = refs_dir.join(format!("paste-{millis}.png"));
+    tokio::fs::write(&path, &bytes).await.map_err(|_| {
+        CommandError::new(
+            "pastedReferenceFailed",
+            "Pebble couldn't save the pasted image.",
+            None,
+        )
+    })?;
+    let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+    let _ = app.asset_protocol_scope().allow_file(&canonical);
+    Ok(canonical.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 fn cancel_model_download(gate: State<'_, ModelDownloadGate>) -> bool {
     gate.inner().request_cancel()
 }
@@ -827,6 +967,9 @@ pub fn run() {
             get_engine_status,
             allow_media_files,
             open_workspace_folder,
+            reveal_workspace_file,
+            save_generation_as,
+            save_pasted_reference,
             open_models_folder,
         ])
         .build(tauri::generate_context!())

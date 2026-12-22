@@ -1413,7 +1413,7 @@ fn validate_dimensions(width: u32, height: u32) -> Result<(), WorkspaceError> {
     Ok(())
 }
 
-fn validate_png_filename(filename: &str) -> Result<(), WorkspaceError> {
+pub(crate) fn validate_png_filename(filename: &str) -> Result<(), WorkspaceError> {
     let has_unsafe_character = filename.is_empty()
         || filename.chars().any(|character| {
             character.is_control()

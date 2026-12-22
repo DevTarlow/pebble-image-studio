@@ -19,6 +19,7 @@ import {
   deleteLora,
   listLoras,
   saveLora,
+  savePastedReference,
   type SavedLora,
 } from "../lib/workspace";
 import { GenerationStatus } from "./GenerationStatus";
@@ -34,12 +35,15 @@ function ReferenceChip({
   path,
   disabled,
   onRemove,
+  onMatchAspect,
 }: {
   path: string;
   disabled: boolean;
   onRemove: (path: string) => void;
+  onMatchAspect?: (width: number, height: number) => void;
 }) {
   const [failed, setFailed] = useState(false);
+  const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const name = fileNameFromPath(path);
 
   return (
@@ -57,6 +61,12 @@ function ReferenceChip({
             src={convertFileSrc(path)}
             alt=""
             className="size-full object-cover"
+            onLoad={(event) => {
+              const img = event.currentTarget;
+              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                setDims({ w: img.naturalWidth, h: img.naturalHeight });
+              }
+            }}
             onError={() => setFailed(true)}
           />
         )}
@@ -64,6 +74,16 @@ function ReferenceChip({
       <span className="max-w-28 truncate text-xs font-medium text-slate-700">
         {name}
       </span>
+      {dims !== null && onMatchAspect !== undefined && !disabled && (
+        <button
+          type="button"
+          onClick={() => onMatchAspect(dims.w, dims.h)}
+          title={`Match closest aspect ratio to ${dims.w}×${dims.h}`}
+          className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 transition-colors hover:border-amber-400 hover:bg-amber-50 hover:text-amber-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+        >
+          Match ratio
+        </button>
+      )}
       <button
         type="button"
         disabled={disabled}
@@ -365,6 +385,47 @@ export function PromptBar({
     }
   }
 
+  function matchReferenceAspect(width: number, height: number) {
+    if (width <= 0 || height <= 0) {
+      return;
+    }
+    const target = width / height;
+    let best: (typeof ASPECT_RATIOS)[number] = ASPECT_RATIOS[0];
+    let bestDiff = Infinity;
+    for (const ratio of ASPECT_RATIOS) {
+      const diff = Math.abs(Math.log(ratio.width / ratio.height / target));
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = ratio;
+      }
+    }
+    onAspectRatioChange(best.id);
+  }
+
+  async function handlePaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    if (generating || atCap) {
+      return;
+    }
+    const items = Array.from(event.clipboardData.items);
+    const imageItem = items.find((item) => item.type.startsWith("image/"));
+    if (imageItem === undefined) {
+      return;
+    }
+    const file = imageItem.getAsFile();
+    if (file === null) {
+      return;
+    }
+    event.preventDefault();
+    setPickerError(null);
+    try {
+      const buffer = new Uint8Array(await file.arrayBuffer());
+      const path = await savePastedReference(Array.from(buffer));
+      onAddReferences([path]);
+    } catch {
+      setPickerError("Could not paste that image as a reference.");
+    }
+  }
+
   const generateDisabled = generating || !canGenerate;
   const generateLabel =
     generating && batchProgress !== null
@@ -446,6 +507,7 @@ export function PromptBar({
                     path={path}
                     disabled={generating}
                     onRemove={onRemoveReference}
+                    onMatchAspect={matchReferenceAspect}
                   />
                 ))}
                 {atCap && (
@@ -478,6 +540,7 @@ export function PromptBar({
                 ref={promptInput}
                 value={prompt}
                 onChange={(event) => onPromptChange(event.target.value)}
+                onPaste={(event) => void handlePaste(event)}
                 onKeyDown={(event) => {
                   // Enter generates; Shift+Enter inserts a newline.
                   // Ignore Enter while an IME composition is active.

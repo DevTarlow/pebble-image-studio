@@ -5,7 +5,7 @@ import {
   GENERATION_DRAG_TYPE,
   parseDraggedGenerations,
 } from "../lib/studio";
-import { updateGeneration, type Bin } from "../lib/workspace";
+import { batchMoveGenerations, type Bin } from "../lib/workspace";
 import { InlineError } from "./InlineError";
 
 interface DropTarget {
@@ -85,13 +85,13 @@ export function BucketBar({
     setMovingKey(target.key);
     setFailure(null);
     let moved = 0;
-    for (const entry of pending) {
-      try {
-        await updateGeneration(entry.id, { binId: target.binId });
-        moved += 1;
-      } catch (error: unknown) {
-        setFailure(describeCommandFailure(error));
-      }
+    try {
+      moved = await batchMoveGenerations(
+        pending.map((entry) => entry.id),
+        target.binId,
+      );
+    } catch (error: unknown) {
+      setFailure(describeCommandFailure(error));
     }
     setMovingKey(null);
     if (moved > 0) {

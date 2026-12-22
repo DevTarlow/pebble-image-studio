@@ -94,6 +94,9 @@ export function BrushEditModal({
   const [brushSize, setBrushSize] = useState(48);
   const [hasMask, setHasMask] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
   const [instruction, setInstruction] = useState("");
   const [canvasFailure, setCanvasFailure] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -106,6 +109,9 @@ export function BrushEditModal({
   const overlay = useRef<HTMLCanvasElement>(null);
   const mask = useRef<HTMLCanvasElement | null>(null);
   const history = useRef<HistorySnapshot[]>([]);
+  const redoStack = useRef<HistorySnapshot[]>([]);
+  const panning = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const spaceHeld = useRef(false);
   const preparedKey = useRef<string | null>(null);
   const drawing = useRef(false);
   const lastPoint = useRef<Point | null>(null);
@@ -165,10 +171,14 @@ export function BrushEditModal({
     }
     mask.current = nextMask;
     history.current = [];
+    redoStack.current = [];
     drawing.current = false;
     lastPoint.current = null;
     setHasMask(false);
     setCanUndo(false);
+    setCanRedo(false);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
     setCanvasFailure(
       maskContext === null || topContext === null
         ? "This device couldn't create the painting canvas."
@@ -194,9 +204,46 @@ export function BrushEditModal({
     }
     const top = overlay.current;
     const maskCanvas = mask.current;
-    getCanvas2D(top)?.putImageData(previous.overlay, 0, 0);
-    getCanvas2D(maskCanvas)?.putImageData(previous.mask, 0, 0);
+    const topContext = getCanvas2D(top);
+    const maskContext = getCanvas2D(maskCanvas);
+    if (top && maskCanvas && topContext && maskContext) {
+      redoStack.current.push({
+        overlay: topContext.getImageData(0, 0, top.width, top.height),
+        mask: maskContext.getImageData(0, 0, maskCanvas.width, maskCanvas.height),
+      });
+      if (redoStack.current.length > MAX_UNDO_STEPS) {
+        redoStack.current.shift();
+      }
+    }
+    topContext?.putImageData(previous.overlay, 0, 0);
+    maskContext?.putImageData(previous.mask, 0, 0);
     setCanUndo(history.current.length > 0);
+    setCanRedo(redoStack.current.length > 0);
+    setHasMask(maskHasPaintedPixels(maskCanvas));
+  }, [generating]);
+
+  const redo = useCallback(() => {
+    if (generating || drawing.current) {
+      return;
+    }
+    const next = redoStack.current.pop();
+    if (next === undefined) {
+      return;
+    }
+    const top = overlay.current;
+    const maskCanvas = mask.current;
+    const topContext = getCanvas2D(top);
+    const maskContext = getCanvas2D(maskCanvas);
+    if (top && maskCanvas && topContext && maskContext) {
+      history.current.push({
+        overlay: topContext.getImageData(0, 0, top.width, top.height),
+        mask: maskContext.getImageData(0, 0, maskCanvas.width, maskCanvas.height),
+      });
+    }
+    topContext?.putImageData(next.overlay, 0, 0);
+    maskContext?.putImageData(next.mask, 0, 0);
+    setCanUndo(history.current.length > 0);
+    setCanRedo(redoStack.current.length > 0);
     setHasMask(maskHasPaintedPixels(maskCanvas));
   }, [generating]);
 
@@ -262,6 +309,21 @@ export function BrushEditModal({
         }
         return;
       }
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        ((event.key.toLowerCase() === "z" && event.shiftKey) ||
+          event.key.toLowerCase() === "y")
+      ) {
+        if (redoStack.current.length > 0) {
+          event.preventDefault();
+          redo();
+        }
+        return;
+      }
+      if (event.code === "Space") {
+        spaceHeld.current = true;
+        return;
+      }
       if (event.key === "b" || event.key === "B") {
         setTool("brush");
       } else if (event.key === "e" || event.key === "E") {
@@ -272,9 +334,19 @@ export function BrushEditModal({
         setBrushSize((current) => Math.min(MAX_BRUSH_SIZE, current + 8));
       }
     }
+    function onKeyUp(event: KeyboardEvent) {
+      if (event.code === "Space") {
+        spaceHeld.current = false;
+        panning.current = null;
+      }
+    }
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [canGenerate, generating, submit, undo]);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [canGenerate, generating, submit, undo, redo]);
 
   function pushSnapshot() {
     const top = overlay.current;
@@ -296,7 +368,9 @@ export function BrushEditModal({
     if (history.current.length > MAX_UNDO_STEPS) {
       history.current.shift();
     }
+    redoStack.current = [];
     setCanUndo(true);
+    setCanRedo(false);
   }
 
   function location(event: ReactPointerEvent<HTMLCanvasElement>): Point {
@@ -372,6 +446,20 @@ export function BrushEditModal({
     if (!ready || generating) {
       return;
     }
+    if (
+      (event.pointerType === "mouse" && event.button === 1) ||
+      spaceHeld.current
+    ) {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      panning.current = {
+        startX: event.clientX,
+        startY: event.clientY,
+        origX: pan.x,
+        origY: pan.y,
+      };
+      return;
+    }
     if (event.pointerType === "mouse" && event.button !== 0) {
       return;
     }
@@ -389,6 +477,13 @@ export function BrushEditModal({
   }
 
   function onPointerMove(event: ReactPointerEvent<HTMLCanvasElement>) {
+    if (panning.current !== null) {
+      event.preventDefault();
+      const dx = event.clientX - panning.current.startX;
+      const dy = event.clientY - panning.current.startY;
+      setPan({ x: panning.current.origX + dx, y: panning.current.origY + dy });
+      return;
+    }
     updateCursor(event);
     if (!drawing.current) {
       return;
@@ -400,6 +495,10 @@ export function BrushEditModal({
   }
 
   function finishStroke() {
+    if (panning.current !== null) {
+      panning.current = null;
+      return;
+    }
     if (!drawing.current) {
       return;
     }
@@ -553,6 +652,30 @@ export function BrushEditModal({
 
             <button
               type="button"
+              disabled={generating || !canRedo}
+              onClick={redo}
+              title="Redo (Ctrl/Cmd+Shift+Z)"
+              className="h-9 rounded-full border border-slate-300/80 bg-white/60 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-40"
+            >
+              Redo
+            </button>
+
+            {zoom > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setZoom(1);
+                  setPan({ x: 0, y: 0 });
+                }}
+                title="Reset zoom and pan"
+                className="h-9 rounded-full border border-slate-300/80 bg-white/60 px-3 text-xs font-medium tabular-nums text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+              >
+                {Math.round(zoom * 100)}% ↺
+              </button>
+            )}
+
+            <button
+              type="button"
               disabled={generating || !hasMask}
               onClick={clearMask}
               className="h-9 rounded-full border border-slate-300/80 bg-white/60 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-40"
@@ -561,13 +684,31 @@ export function BrushEditModal({
             </button>
           </div>
 
-          <div className="flex flex-1 items-center justify-center rounded-3xl border border-slate-200/80 bg-brush-deck p-3">
+          <div
+            onWheel={(event) => {
+              event.preventDefault();
+              const delta = event.deltaY < 0 ? 0.25 : -0.25;
+              setZoom((current) => {
+                const next = Math.min(4, Math.max(1, Number((current + delta).toFixed(2))));
+                if (next === 1) {
+                  setPan({ x: 0, y: 0 });
+                }
+                return next;
+              });
+            }}
+            className="flex flex-1 items-center justify-center overflow-hidden rounded-3xl border border-slate-200/80 bg-brush-deck p-3"
+          >
             {imageFailed ? (
               <div className="flex min-h-64 items-center justify-center px-6 text-center text-sm text-slate-500">
                 The source PNG is missing from the workspace folder.
               </div>
             ) : (
-              <div className="relative inline-block max-w-full">
+              <div
+                className="relative inline-block max-w-full origin-center"
+                style={{
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                }}
+              >
                 <div
                   className={`${
                     source.isRgba ? "checkerboard" : "bg-slate-200/70"
@@ -670,7 +811,7 @@ export function BrushEditModal({
                 : "Paint with the brush to create the mask."}
             </p>
             <p className="mt-1.5 text-[11px] text-slate-400">
-              Shortcuts: B brush · E eraser · [ ] size · Ctrl+Z undo
+              Shortcuts: B brush · E eraser · [ ] size · Ctrl+Z/Y undo/redo · Scroll zoom · Space+drag pan
             </p>
           </div>
 
