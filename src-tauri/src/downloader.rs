@@ -1,5 +1,6 @@
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
@@ -47,6 +48,8 @@ pub enum DownloadError {
     ChecksumMismatch,
     #[error("The checksum check did not finish.")]
     HashTaskFailed,
+    #[error("The download was paused.")]
+    Cancelled,
 }
 
 impl From<reqwest::Error> for DownloadError {
@@ -72,7 +75,8 @@ impl DownloadError {
             Self::File(_)
             | Self::SizeMismatch { .. }
             | Self::ChecksumMismatch
-            | Self::HashTaskFailed => false,
+            | Self::HashTaskFailed
+            | Self::Cancelled => false,
         }
     }
 }
@@ -89,6 +93,7 @@ pub async fn download_and_verify<F>(
     destination: &Path,
     expected_size: u64,
     expected_sha256: &str,
+    cancel_requested: Option<&AtomicBool>,
     progress: &F,
 ) -> Result<(), DownloadError>
 where
@@ -97,6 +102,10 @@ where
     let mut attempt = 0;
 
     loop {
+        if is_cancelled(cancel_requested) {
+            return Err(DownloadError::Cancelled);
+        }
+
         if attempt > 0 {
             let downloaded = file_len(part_path).await.unwrap_or(0).min(expected_size);
             progress(DownloadProgress {
@@ -107,10 +116,25 @@ where
                 eta_seconds: None,
             });
             tokio::time::sleep(Duration::from_secs(1 << (attempt - 1))).await;
+            if is_cancelled(cancel_requested) {
+                return Err(DownloadError::Cancelled);
+            }
         }
 
-        match ensure_part_complete(client, url, part_path, expected_size, progress).await {
+        match ensure_part_complete(
+            client,
+            url,
+            part_path,
+            expected_size,
+            cancel_requested,
+            progress,
+        )
+        .await
+        {
             Ok(()) => {
+                if is_cancelled(cancel_requested) {
+                    return Err(DownloadError::Cancelled);
+                }
                 progress(DownloadProgress {
                     phase: DownloadPhase::Verifying,
                     downloaded_bytes: expected_size,
@@ -135,11 +159,16 @@ where
     }
 }
 
+fn is_cancelled(cancel_requested: Option<&AtomicBool>) -> bool {
+    cancel_requested.is_some_and(|flag| flag.load(Ordering::Acquire))
+}
+
 async fn ensure_part_complete<F>(
     client: &Client,
     url: &str,
     part_path: &Path,
     expected_size: u64,
+    cancel_requested: Option<&AtomicBool>,
     progress: &F,
 ) -> Result<(), DownloadError>
 where
@@ -219,6 +248,10 @@ where
     let mut stream = response.bytes_stream();
 
     while let Some(chunk) = stream.next().await {
+        if is_cancelled(cancel_requested) {
+            let _ = file.flush().await;
+            return Err(DownloadError::Cancelled);
+        }
         let chunk = chunk?;
         let chunk_len = chunk.len() as u64;
 
@@ -501,6 +534,7 @@ mod tests {
             &destination,
             body.len() as u64,
             &expected_sha,
+            None,
             &progress,
         )
         .await
@@ -535,6 +569,7 @@ mod tests {
             &destination,
             body.len() as u64,
             &expected_sha,
+            None,
             &|_| {},
         )
         .await
@@ -561,6 +596,7 @@ mod tests {
             &destination,
             body.len() as u64,
             &"0".repeat(64),
+            None,
             &|_| {},
         )
         .await
@@ -589,6 +625,7 @@ mod tests {
             &destination,
             body.len() as u64,
             &expected_sha,
+            None,
             &|_| {},
         )
         .await

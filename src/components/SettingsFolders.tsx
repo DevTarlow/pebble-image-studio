@@ -320,7 +320,9 @@ export function ModelsSettings({
     downloadFailure,
     activity,
     downloading,
+    pausing,
     startDownload,
+    cancelDownload,
     retryLoad,
   } = useModelInstall(modelsPath);
   const [busy, setBusy] = useState<
@@ -557,24 +559,34 @@ export function ModelsSettings({
               {downloadFailure !== null && (
                 <InlineError failure={downloadFailure} />
               )}
-              <button
-                type="button"
-                disabled={locked || downloading || busy !== null}
-                onClick={() => void startDownload()}
-                aria-busy={downloading}
-                className="inline-flex h-10 items-center justify-center rounded-full bg-slate-900 px-5 text-xs font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:bg-slate-400"
-              >
-                {downloading
-                  ? "Downloading and verifying…"
-                  : plan.files.some((file) => file.status === "partial")
-                    ? "Resume model download"
-                    : "Download required models"}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={locked || downloading || busy !== null}
+                  onClick={() => void startDownload()}
+                  aria-busy={downloading}
+                  className="inline-flex h-10 items-center justify-center rounded-full bg-slate-900 px-5 text-xs font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:bg-slate-400"
+                >
+                  {downloading
+                    ? "Downloading and verifying…"
+                    : plan.files.some((file) => file.status === "partial")
+                      ? "Resume model download"
+                      : "Download required models"}
+                </button>
+                {downloading && (
+                  <button
+                    type="button"
+                    disabled={pausing}
+                    onClick={() => void cancelDownload()}
+                    className={ACTION_BUTTON}
+                  >
+                    {pausing ? "Pausing…" : "Pause"}
+                  </button>
+                )}
+              </div>
               {downloading && (
                 <p role="status" className="mt-2 text-xs leading-5 text-slate-500">
-                  Keep Pebble open while the pack downloads. This window stays
-                  open until it finishes; partial files are kept if Pebble
-                  closes.
+                  Keep Pebble open while the pack downloads, or pause anytime—partial files are kept so you can resume later.
                 </p>
               )}
             </div>

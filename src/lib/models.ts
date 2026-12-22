@@ -48,6 +48,10 @@ export async function downloadModels(): Promise<ModelPlan> {
   return invoke<ModelPlan>("download_models");
 }
 
+export async function cancelModelDownload(): Promise<boolean> {
+  return invoke<boolean>("cancel_model_download");
+}
+
 export function listenForModelDownloads(
   listener: (event: ModelDownloadEvent) => void,
 ): Promise<UnlistenFn> {

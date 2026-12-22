@@ -187,6 +187,7 @@ struct SidecarInner {
     log_path: Option<PathBuf>,
     work_dir: Option<PathBuf>,
     idle_timeout: Duration,
+    vram_probe: fn() -> Option<u64>,
     lifecycle: AsyncMutex<()>,
     state: Mutex<EngineState>,
     activity: Mutex<Activity>,
@@ -200,6 +201,7 @@ struct EngineState {
 struct RunningEngine {
     child: Child,
     config: EngineLaunchConfig,
+    required_free_vram_bytes: u64,
     base_url: String,
     starting: bool,
 }
@@ -229,12 +231,29 @@ impl SidecarManager {
         work_dir: Option<PathBuf>,
         idle_timeout: Duration,
     ) -> Self {
+        Self::with_vram_probe(
+            binary,
+            log_path,
+            work_dir,
+            idle_timeout,
+            crate::hardware::free_vram_bytes,
+        )
+    }
+
+    fn with_vram_probe(
+        binary: Option<PathBuf>,
+        log_path: Option<PathBuf>,
+        work_dir: Option<PathBuf>,
+        idle_timeout: Duration,
+        vram_probe: fn() -> Option<u64>,
+    ) -> Self {
         Self {
             inner: Arc::new(SidecarInner {
                 binary,
                 log_path,
                 work_dir,
                 idle_timeout,
+                vram_probe,
                 lifecycle: AsyncMutex::new(()),
                 state: Mutex::new(EngineState::default()),
                 activity: Mutex::new(Activity {
@@ -314,7 +333,10 @@ impl SidecarManager {
             let mut state = self.lock_state();
             let replace = match state.running.as_mut() {
                 Some(engine) => match engine.child.try_wait() {
-                    Ok(None) => engine.config != config,
+                    Ok(None) => {
+                        engine.config != config
+                            || engine.required_free_vram_bytes < required_free_vram_bytes
+                    }
                     _ => true,
                 },
                 None => false,
@@ -330,7 +352,8 @@ impl SidecarManager {
         }
 
         let vram_budget_bytes = {
-            let free_vram = tokio::task::spawn_blocking(crate::hardware::free_vram_bytes)
+            let probe = self.inner.vram_probe;
+            let free_vram = tokio::task::spawn_blocking(probe)
                 .await
                 .ok()
                 .flatten();
@@ -357,6 +380,7 @@ impl SidecarManager {
             state.running = Some(RunningEngine {
                 child,
                 config,
+                required_free_vram_bytes,
                 base_url: base_url.clone(),
                 starting: true,
             });
@@ -1072,16 +1096,17 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
         std::fs::set_permissions(&fake_engine, std::fs::Permissions::from_mode(0o755))
             .expect("make fake engine executable");
 
-        let manager = SidecarManager::new(
+        let manager = SidecarManager::with_vram_probe(
             Some(fake_engine),
             Some(temporary.path().join("engine.log")),
             Some(temporary.path().to_path_buf()),
             Duration::from_millis(150),
+            || Some(12 * GIB_BYTES),
         );
         let turbo = test_config();
 
         let first_url = manager
-            .ensure_running(turbo.clone())
+            .ensure_running_for_job(turbo.clone(), MINIMUM_NON_REF_FREE_VRAM_BYTES, false, None)
             .await
             .expect("engine starts");
         let status = manager.status();
@@ -1089,10 +1114,18 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
         assert!(!status.starting);
 
         let second_url = manager
-            .ensure_running(turbo.clone())
+            .ensure_running_for_job(turbo.clone(), MINIMUM_NON_REF_FREE_VRAM_BYTES, false, None)
             .await
             .expect("same engine is reused");
         assert_eq!(second_url, first_url);
+
+        // Upgrading from non-reference (8.5 GiB gate) to reference (10 GiB gate)
+        // must restart so live free VRAM is re-checked against the higher guard.
+        let upgraded_url = manager
+            .ensure_running_for_job(turbo.clone(), MINIMUM_LAUNCH_FREE_VRAM_BYTES, true, None)
+            .await
+            .expect("engine restarts for higher vram guard");
+        assert_ne!(upgraded_url, first_url);
 
         let lease = manager.acquire_generation();
         assert!(manager.status().generating);

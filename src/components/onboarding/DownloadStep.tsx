@@ -34,7 +34,9 @@ export function DownloadStep({
     downloadFailure,
     activity,
     downloading,
+    pausing,
     startDownload,
+    cancelDownload,
     retryLoad,
   } = useModelInstall(setup.modelsPath);
 
@@ -149,22 +151,34 @@ export function DownloadStep({
               {finishing ? "Checking engine..." : "Verify & finish"}
             </button>
           ) : (
-            <button
-              type="button"
-              className={PRIMARY_BUTTON}
-              onClick={() => {
-                setFinishFailure(null);
-                void startDownload();
-              }}
-              disabled={downloading || finishing}
-              aria-busy={downloading}
-            >
-              {downloading
-                ? "Downloading models..."
-                : hasPartial
-                  ? "Resume download"
-                  : "Download models"}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {downloading && (
+                <button
+                  type="button"
+                  className={SECONDARY_BUTTON}
+                  onClick={() => void cancelDownload()}
+                  disabled={pausing}
+                >
+                  {pausing ? "Pausing..." : "Pause"}
+                </button>
+              )}
+              <button
+                type="button"
+                className={PRIMARY_BUTTON}
+                onClick={() => {
+                  setFinishFailure(null);
+                  void startDownload();
+                }}
+                disabled={downloading || finishing}
+                aria-busy={downloading}
+              >
+                {downloading
+                  ? "Downloading models..."
+                  : hasPartial
+                    ? "Resume download"
+                    : "Download models"}
+              </button>
+            </div>
           ))}
       </div>
     </div>

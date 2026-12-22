@@ -100,7 +100,8 @@ async fn download_model_set(
         let _ = event_app.emit("model-download", event);
     };
 
-    models::download_required_models(&client, &models_dir, progress)
+    let cancel_flag = gate.cancel_flag();
+    models::download_required_models(&client, &models_dir, Some(cancel_flag), progress)
         .await
         .map_err(CommandError::from)?;
 
@@ -570,6 +571,60 @@ async fn open_workspace_folder(workspace: State<'_, WorkspaceManager>) -> Result
 }
 
 #[tauri::command]
+fn cancel_model_download(gate: State<'_, ModelDownloadGate>) -> bool {
+    gate.inner().request_cancel()
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoryStatus {
+    free_vram_bytes: Option<u64>,
+    available_ram_bytes: Option<u64>,
+}
+
+#[tauri::command]
+async fn get_memory_status() -> Result<MemoryStatus, CommandError> {
+    tauri::async_runtime::spawn_blocking(|| MemoryStatus {
+        free_vram_bytes: hardware::free_vram_bytes(),
+        available_ram_bytes: hardware::available_ram_bytes(),
+    })
+    .await
+    .map_err(|_| CommandError::probe_failed())
+}
+
+#[tauri::command]
+async fn open_engine_log(app: AppHandle) -> Result<(), CommandError> {
+    let data_dir = app.path().app_data_dir().map_err(|_| {
+        CommandError::new(
+            "openLogFailed",
+            "We couldn't locate the engine log folder.",
+            None,
+        )
+    })?;
+    let runtime_dir = data_dir.join("engine-runtime");
+    let log_path = runtime_dir.join("sd-server.log");
+    let target = if log_path.is_file() {
+        log_path
+    } else {
+        std::fs::create_dir_all(&runtime_dir).map_err(|_| {
+            CommandError::new(
+                "openLogFailed",
+                "We couldn't prepare the engine log folder.",
+                None,
+            )
+        })?;
+        runtime_dir
+    };
+    open_folder(&target).map_err(|_| {
+        CommandError::new(
+            "openLogFailed",
+            "We couldn't open the engine log.",
+            Some("Open the engine-runtime folder in your app data directory instead.".to_string()),
+        )
+    })
+}
+
+#[tauri::command]
 async fn open_models_folder(workspace: State<'_, WorkspaceManager>) -> Result<(), CommandError> {
     let workspace = workspace.inner().clone();
     let folder = run_workspace_task(move || workspace.models_directory()).await?;
@@ -714,6 +769,9 @@ pub fn run() {
             change_models_folder,
             get_model_plan,
             download_models,
+            cancel_model_download,
+            get_memory_status,
+            open_engine_log,
             complete_onboarding,
             generate_image,
             cancel_generation,

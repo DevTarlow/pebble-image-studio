@@ -1491,7 +1491,7 @@ impl SdClient {
     async fn cancel_job(&self, job_id: &str) -> Result<(), GenerationError> {
         let response = self
             .http
-            .delete(format!("{}/sdcpp/v1/jobs/{}", self.base_url, job_id))
+            .post(format!("{}/sdcpp/v1/jobs/{}/cancel", self.base_url, job_id))
             .send()
             .await
             .map_err(GenerationError::EngineUnreachable)?;
@@ -2528,6 +2528,32 @@ mod tests {
         }));
 
         assert!(server.completed.recv().expect("server completion"));
+    }
+
+    #[tokio::test]
+    async fn cancel_job_uses_post_cancel_endpoint() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+        let address = listener.local_addr().expect("test server address");
+        let (method_sender, method_rx) = mpsc::channel();
+
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept cancel request");
+            let (request, _body) = read_request(&mut stream);
+            let first_line = request.lines().next().unwrap_or_default().to_string();
+            let _ = method_sender.send(first_line);
+            let response = json_response("200 OK", r#"{"id":"job_1","status":"cancelled"}"#);
+            let _ = write_response(stream, &response);
+        });
+
+        let client = SdClient::new(format!("http://{address}")).expect("client");
+        client.cancel_job("job_1").await.expect("cancel succeeds");
+        handle.join().expect("server thread");
+
+        let request_line = method_rx.recv().expect("request line");
+        assert!(
+            request_line.starts_with("POST /sdcpp/v1/jobs/job_1/cancel "),
+            "unexpected cancel request line: {request_line}"
+        );
     }
 
     #[tokio::test]

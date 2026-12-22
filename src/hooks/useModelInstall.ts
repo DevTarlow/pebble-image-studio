@@ -5,6 +5,7 @@ import {
   type CommandFailure,
 } from "../lib/errors";
 import {
+  cancelModelDownload,
   downloadModels,
   getModelPlan,
   listenForModelDownloads,
@@ -22,6 +23,7 @@ export function useModelInstall(pathKey: string) {
     {},
   );
   const [downloading, setDownloading] = useState(false);
+  const [pausing, setPausing] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const downloadActive = useRef(false);
   const unlistenRef = useRef<(() => void) | null>(null);
@@ -121,7 +123,10 @@ export function useModelInstall(pathKey: string) {
     } catch (error: unknown) {
       downloadActive.current = false;
       if (mounted.current) {
-        setDownloadFailure(describeCommandFailure(error));
+        const failure = describeCommandFailure(error);
+        if (failure.code !== "cancelled") {
+          setDownloadFailure(failure);
+        }
         setActivity({});
         try {
           setPlan(await getModelPlan());
@@ -135,9 +140,22 @@ export function useModelInstall(pathKey: string) {
       unlistenRef.current = null;
       if (mounted.current) {
         setDownloading(false);
+        setPausing(false);
       }
     }
   }
+
+  const cancelDownload = useCallback(async () => {
+    if (!downloadActive.current) {
+      return;
+    }
+    setPausing(true);
+    try {
+      await cancelModelDownload();
+    } catch {
+      // The download command will settle on its own.
+    }
+  }, []);
 
   const retryLoad = useCallback(() => {
     setLoadAttempt((current) => current + 1);
@@ -150,7 +168,9 @@ export function useModelInstall(pathKey: string) {
     downloadFailure,
     activity,
     downloading,
+    pausing,
     startDownload,
+    cancelDownload,
     retryLoad,
   };
 }

@@ -33,6 +33,19 @@ export interface HardwareReport {
   blocking: BlockingReason | null;
 }
 
+export interface MemoryStatus {
+  freeVramBytes: number | null;
+  availableRamBytes: number | null;
+}
+
 export async function probeHardware(): Promise<HardwareReport> {
   return invoke<HardwareReport>("probe_hardware");
+}
+
+export async function getMemoryStatus(): Promise<MemoryStatus> {
+  return invoke<MemoryStatus>("get_memory_status");
+}
+
+export async function openEngineLog(): Promise<void> {
+  return invoke<void>("open_engine_log");
 }

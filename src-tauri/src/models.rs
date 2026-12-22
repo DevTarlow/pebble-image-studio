@@ -245,6 +245,10 @@ impl From<ModelsError> for CommandError {
                             .to_string(),
                     ),
                 ),
+                crate::downloader::DownloadError::Cancelled => (
+                    "cancelled",
+                    Some("Completed bytes are kept so you can resume anytime.".to_string()),
+                ),
             },
         };
 
@@ -256,6 +260,7 @@ impl From<ModelsError> for CommandError {
 #[derive(Clone, Default)]
 pub struct ModelDownloadGate {
     active: Arc<AtomicBool>,
+    cancel_requested: Arc<AtomicBool>,
 }
 
 pub struct ModelDownloadPermit {
@@ -267,12 +272,29 @@ impl ModelDownloadGate {
         self.active
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()
-            .map(|_| ModelDownloadPermit { gate: self.clone() })
+            .map(|_| {
+                self.cancel_requested.store(false, Ordering::Release);
+                ModelDownloadPermit { gate: self.clone() }
+            })
+    }
+
+    pub fn request_cancel(&self) -> bool {
+        if self.active.load(Ordering::Acquire) {
+            self.cancel_requested.store(true, Ordering::Release);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn cancel_flag(&self) -> &AtomicBool {
+        &self.cancel_requested
     }
 }
 
 impl Drop for ModelDownloadPermit {
     fn drop(&mut self) {
+        self.gate.cancel_requested.store(false, Ordering::Release);
         self.gate.active.store(false, Ordering::Release);
     }
 }
@@ -650,6 +672,7 @@ fn format_bytes(bytes: u64) -> String {
 pub async fn download_required_models<F>(
     client: &Client,
     models_dir: &Path,
+    cancel_requested: Option<&AtomicBool>,
     progress: F,
 ) -> Result<(), ModelsError>
 where
@@ -661,6 +684,9 @@ where
     ensure_download_disk_space(models_dir, &selected)?;
 
     for spec in selected {
+        if cancel_requested.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            return Err(ModelsError::Download(crate::downloader::DownloadError::Cancelled));
+        }
         let (status, available_bytes) = inspect_file(models_dir, spec)?;
         if status == ModelFileState::Ready {
             progress(event_for(
@@ -743,20 +769,23 @@ where
             &final_path,
             spec.size_bytes,
             &spec.sha256,
+            cancel_requested,
             &on_transfer,
         )
         .await;
 
         if let Err(error) = transfer {
-            progress(event_for(
-                spec,
-                ModelDownloadEventStatus::Error,
-                part_bytes.min(spec.size_bytes),
-                spec.size_bytes,
-                0,
-                None,
-                Some("The download stopped. Try again to resume it.".to_string()),
-            ));
+            if !matches!(error, crate::downloader::DownloadError::Cancelled) {
+                progress(event_for(
+                    spec,
+                    ModelDownloadEventStatus::Error,
+                    part_bytes.min(spec.size_bytes),
+                    spec.size_bytes,
+                    0,
+                    None,
+                    Some("The download stopped. Try again to resume it.".to_string()),
+                ));
+            }
             return Err(ModelsError::Download(error));
         }
 

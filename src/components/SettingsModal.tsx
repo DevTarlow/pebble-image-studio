@@ -12,7 +12,12 @@ import {
   describeCommandFailure,
   type CommandFailure,
 } from "../lib/errors";
-import type { HardwareProfile } from "../lib/hardware";
+import {
+  getMemoryStatus,
+  openEngineLog,
+  type HardwareProfile,
+  type MemoryStatus,
+} from "../lib/hardware";
 import {
   deleteBin,
   listBins,
@@ -231,6 +236,76 @@ function bytesToGiB(bytes: number): number {
 
 function formatGiB(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+function LiveMemoryDiagnostics() {
+  const [memory, setMemory] = useState<MemoryStatus | null>(null);
+  const [logError, setLogError] = useState<CommandFailure | null>(null);
+  const [openingLog, setOpeningLog] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void getMemoryStatus()
+      .then((status) => {
+        if (alive) {
+          setMemory(status);
+        }
+      })
+      .catch(() => {
+        // Diagnostics are optional; leave empty if unavailable.
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  async function handleOpenLog() {
+    setOpeningLog(true);
+    setLogError(null);
+    try {
+      await openEngineLog();
+    } catch (error: unknown) {
+      setLogError(describeCommandFailure(error));
+    } finally {
+      setOpeningLog(false);
+    }
+  }
+
+  return (
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/55 px-3.5 py-2.5">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600 tabular-nums">
+        <span>
+          Free VRAM:{" "}
+          <strong className="font-medium text-slate-800">
+            {memory?.freeVramBytes != null
+              ? `${formatGiB(bytesToGiB(memory.freeVramBytes))} GB`
+              : "Unavailable"}
+          </strong>
+        </span>
+        <span>
+          Available RAM:{" "}
+          <strong className="font-medium text-slate-800">
+            {memory?.availableRamBytes != null
+              ? `${formatGiB(bytesToGiB(memory.availableRamBytes))} GB`
+              : "Unavailable"}
+          </strong>
+        </span>
+      </div>
+      <button
+        type="button"
+        disabled={openingLog}
+        onClick={() => void handleOpenLog()}
+        className="inline-flex h-8 items-center justify-center rounded-full border border-slate-300/80 bg-white/80 px-3 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+      >
+        {openingLog ? "Opening…" : "Open engine log"}
+      </button>
+      {logError !== null && (
+        <div className="w-full">
+          <InlineError failure={logError} />
+        </div>
+      )}
+    </div>
+  );
 }
 
 function AdvancedSettingsForm({
@@ -686,6 +761,7 @@ export function SettingsModal({
               <p className="mt-1 text-xs text-slate-600">
                 {gpuName ?? "No supported GPU detected"} · {profile.label}
               </p>
+              <LiveMemoryDiagnostics />
             </div>
             <WorkspaceSettings
               workspacePath={workspacePath}
