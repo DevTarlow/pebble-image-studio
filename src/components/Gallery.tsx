@@ -597,7 +597,17 @@ export function Gallery({
       }
       return true;
     });
-    return sort === "oldest" ? [...filtered].reverse() : filtered;
+    const base = sort === "oldest" ? [...filtered].reverse() : filtered;
+    const favorites: Generation[] = [];
+    const others: Generation[] = [];
+    for (const entry of base) {
+      if (entry.isFavorite) {
+        favorites.push(entry);
+      } else {
+        others.push(entry);
+      }
+    }
+    return [...favorites, ...others];
   }, [generations, sort, searchQuery, filterFavorites, filterTransparent, filterEdits]);
   const totalPages = Math.max(
     1,

@@ -1785,9 +1785,13 @@ fn has_transparent_pixels(bytes: &[u8]) -> Option<bool> {
     let alpha_byte = (channels - 1) * bytes_per_sample;
     let transparent = pixels.chunks_exact(stride).any(|pixel| {
         if bytes_per_sample == 1 {
-            pixel[alpha_byte] < 255
+            // sd-server can emit minor alpha noise (251..255) on fully opaque
+            // renders; require a clearly translucent pixel before treating the
+            // image as transparent.
+            pixel[alpha_byte] < 245
         } else {
-            pixel[alpha_byte] < 255 || pixel[alpha_byte + 1] < 255
+            let alpha = u16::from_be_bytes([pixel[alpha_byte], pixel[alpha_byte + 1]]);
+            alpha < 62_965
         }
     });
     Some(transparent)
@@ -1905,6 +1909,7 @@ async fn persist_generated_image(
             weight: lora.weight,
         })
         .collect();
+    let is_rgba = input.is_rgba && png.has_alpha;
     let metadata = serde_json::json!({
         "app": "pebble-image-studio",
         "version": env!("CARGO_PKG_VERSION"),
@@ -1914,7 +1919,7 @@ async fn persist_generated_image(
         "seed": seed,
         "width": png.width,
         "height": png.height,
-        "isRgba": png.has_alpha,
+        "isRgba": is_rgba,
         "steps": sampling::TURBO_STEPS,
         "cfg": sampling::TURBO_CFG_SCALE,
         "sampler": sampling::SAMPLE_METHOD,
@@ -1966,7 +1971,7 @@ async fn persist_generated_image(
         seed,
         width: png.width,
         height: png.height,
-        is_rgba: png.has_alpha,
+        is_rgba,
         is_favorite: false,
         bin_id: input.bin_id,
         parent_id: input.parent_id,
@@ -2068,11 +2073,17 @@ mod tests {
         let opaque = inspect_png(&encoded_rgba_png(2, 2, &opaque_pixels)).expect("opaque RGBA PNG");
         assert!(!opaque.has_alpha);
 
-        let mut transparent_pixels = opaque_pixels;
+        let mut transparent_pixels = opaque_pixels.clone();
         transparent_pixels[7] = 128;
         let transparent =
             inspect_png(&encoded_rgba_png(2, 2, &transparent_pixels)).expect("transparent RGBA PNG");
         assert!(transparent.has_alpha);
+
+        let mut noisy_pixels = opaque_pixels;
+        noisy_pixels[3] = 251;
+        noisy_pixels[7] = 254;
+        let noisy = inspect_png(&encoded_rgba_png(2, 2, &noisy_pixels)).expect("noisy RGBA PNG");
+        assert!(!noisy.has_alpha);
     }
 
     #[tokio::test]
@@ -2713,7 +2724,8 @@ mod tests {
 
         let bytes = png_bytes(1024, 768, 6);
         let png = inspect_png(&bytes).expect("PNG");
-        let input = generation_input();
+        let mut input = generation_input();
+        input.is_rgba = true;
         let generation = persist_generated_image(
             &workspace,
             &workspace_root,
@@ -2746,5 +2758,20 @@ mod tests {
                 .expect("stored generation"),
             generation
         );
+
+        let opaque_input = generation_input();
+        let opaque_generation = persist_generated_image(
+            &workspace,
+            &workspace_root,
+            &bytes,
+            &png,
+            &opaque_input,
+            &opaque_input.prompt,
+            43,
+            &[],
+        )
+        .await
+        .expect("persist opaque generation");
+        assert!(!opaque_generation.is_rgba);
     }
 }

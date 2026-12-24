@@ -709,7 +709,7 @@ impl WorkspaceManager {
             let raw_generations = {
                 let sql = format!(
                     "{GENERATION_SELECT} WHERE (?1 IS NULL OR bin_id = ?1) \
-                     ORDER BY created_at DESC, id DESC"
+                     ORDER BY is_favorite DESC, created_at DESC, id DESC"
                 );
                 let mut statement = conn.prepare(&sql)?;
                 let rows = statement.query_map(params![filter.bin_id], raw_generation_from_row)?;
