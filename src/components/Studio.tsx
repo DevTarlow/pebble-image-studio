@@ -250,14 +250,13 @@ function StudioWorkspace({
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      {bucketsOpen && (
-        <BucketBar
-          bins={bins}
-          activeBinId={activeBinId}
-          onSelectBin={selectBin}
-          onChanged={refreshGallery}
-        />
-      )}
+      <BucketBar
+        open={bucketsOpen}
+        bins={bins}
+        activeBinId={activeBinId}
+        onSelectBin={selectBin}
+        onChanged={refreshGallery}
+      />
 
       <main
         ref={galleryScroll}
@@ -342,7 +341,6 @@ function StudioWorkspace({
 
       {selectedGeneration !== null && (
         <Lightbox
-          key={selectedGeneration.id}
           generation={selectedGeneration}
           workspacePath={workspace.path}
           bins={bins}

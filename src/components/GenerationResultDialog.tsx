@@ -42,7 +42,9 @@ export function GenerationResultDialog({
   const [moving, setMoving] = useState(false);
   const [moveNotice, setMoveNotice] = useState<string | null>(null);
   const [moveFailure, setMoveFailure] = useState<CommandFailure | null>(null);
+  const [imageLoaded, setImageLoaded] = useState(false);
   const noticeTimer = useRef<number | null>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
 
   useEffect(() => {
     setBucketValue(initialBin);
@@ -51,6 +53,8 @@ export function GenerationResultDialog({
   useEffect(() => {
     setMoveNotice(null);
     setMoveFailure(null);
+    const img = imgRef.current;
+    setImageLoaded(Boolean(img?.complete && img.naturalWidth > 0));
   }, [resultId]);
 
   useEffect(() => {
@@ -184,11 +188,14 @@ export function GenerationResultDialog({
           } flex items-center justify-center overflow-hidden rounded-2xl border border-slate-200/80 p-2`}
         >
           <img
+            ref={imgRef}
             src={imageSrc}
             alt={generation.prompt}
             width={generation.width}
             height={generation.height}
-            className="max-h-56 w-auto rounded-xl object-contain shadow-sm"
+            data-loaded={imageLoaded}
+            onLoad={() => setImageLoaded(true)}
+            className="img-fade max-h-56 w-auto rounded-xl object-contain shadow-sm"
           />
         </div>
         <p className="mt-3 line-clamp-2 text-xs leading-5 text-slate-600">
@@ -221,7 +228,7 @@ export function GenerationResultDialog({
             <p
               role="status"
               aria-live="polite"
-              className="mt-1.5 text-xs font-medium text-emerald-700"
+              className="surface-enter mt-1.5 text-xs font-medium text-emerald-700"
             >
               {moveNotice}
             </p>

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import {
   getAdvancedSettings,
@@ -132,7 +132,7 @@ function BinsSettings({
             >
               {renamingId === bin.id ? (
                 <form
-                  className="flex items-center gap-2"
+                  className="surface-enter flex items-center gap-2"
                   onSubmit={(event) => {
                     event.preventDefault();
                     void saveRename(bin.id);
@@ -168,7 +168,7 @@ function BinsSettings({
                   </button>
                 </form>
               ) : confirmDeleteId === bin.id ? (
-                <div>
+                <div className="surface-enter">
                   <p className="text-xs font-medium text-slate-800">
                     Delete &ldquo;{bin.name}&rdquo;?
                   </p>
@@ -380,7 +380,7 @@ function IdleUnloadSelector({
             ))}
           </select>
           {saved && (
-            <span role="status" className="text-xs font-medium text-emerald-700">
+            <span role="status" className="surface-enter text-xs font-medium text-emerald-700">
               Saved.
             </span>
           )}
@@ -625,7 +625,7 @@ function AdvancedSettingsForm({
           <span>Override the automatic VRAM cap</span>
         </label>
         {overrideVram && (
-          <div className="mt-3">
+          <div className="surface-enter mt-3">
             <label className="text-xs font-medium text-slate-500">
               Cap in GiB
               <input
@@ -679,7 +679,7 @@ function AdvancedSettingsForm({
           <span>Use a custom sd-server endpoint</span>
         </label>
         {useEndpoint && (
-          <div className="mt-3">
+          <div className="surface-enter mt-3">
             <label className="block text-xs font-medium text-slate-500">
               Endpoint URL
               <div className="mt-1.5 flex flex-wrap gap-2">
@@ -748,7 +748,7 @@ function AdvancedSettingsForm({
           {saved && (
             <span
               role="status"
-              className="text-xs font-medium text-emerald-700"
+              className="surface-enter text-xs font-medium text-emerald-700"
             >
               Advanced settings saved.
             </span>
@@ -806,6 +806,7 @@ export function SettingsModal({
   const [advancedLoading, setAdvancedLoading] = useState(true);
   const generalTabId = useId();
   const advancedTabId = useId();
+  const tabAnchorName = `--settings-tab-${generalTabId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const generalTabRef = useRef<HTMLButtonElement>(null);
   const advancedTabRef = useRef<HTMLButtonElement>(null);
 
@@ -863,9 +864,10 @@ export function SettingsModal({
       width="max-w-2xl"
     >
       <div
-        className="sticky top-0 z-10 flex items-center gap-1 border-b border-slate-200/70 bg-surface px-5 sm:px-6"
+        className="tab-list-anchored sticky top-0 z-10 flex items-center gap-1 border-b border-slate-200/70 bg-surface px-5 sm:px-6"
         role="tablist"
         aria-label="Settings sections"
+        style={{ "--active-tab-anchor": tabAnchorName } as CSSProperties}
         onKeyDown={handleTabKeyDown}
       >
         <button
@@ -877,7 +879,9 @@ export function SettingsModal({
           tabIndex={tab === "general" ? 0 : -1}
           disabled={workspaceBusy || modelsBusy}
           onClick={() => setTab("general")}
-          className="relative px-3.5 py-3 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50 aria-selected:text-slate-950 aria-selected:after:absolute aria-selected:after:inset-x-2 aria-selected:after:bottom-0 aria-selected:after:border-b-2 aria-selected:after:border-amber-700 aria-selected:after:content-['']"
+          className={`relative px-3.5 py-3 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50 aria-selected:text-slate-950 ${
+            tab === "general" ? "tab-item-active" : ""
+          }`}
         >
           General
         </button>
@@ -891,7 +895,9 @@ export function SettingsModal({
             tabIndex={tab === "advanced" ? 0 : -1}
             disabled={workspaceBusy || modelsBusy}
             onClick={() => setTab("advanced")}
-            className="relative px-3.5 py-3 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50 aria-selected:text-slate-950 aria-selected:after:absolute aria-selected:after:inset-x-2 aria-selected:after:bottom-0 aria-selected:after:border-b-2 aria-selected:after:border-amber-700 aria-selected:after:content-['']"
+            className={`surface-enter relative px-3.5 py-3 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50 aria-selected:text-slate-950 ${
+              tab === "advanced" ? "tab-item-active" : ""
+            }`}
           >
             Advanced
           </button>
@@ -900,9 +906,10 @@ export function SettingsModal({
 
       {tab === "general" && (
         <div
+          key="general"
           role="tabpanel"
           aria-labelledby={generalTabId}
-          className="flex flex-col gap-7 p-5 sm:p-6"
+          className="surface-enter flex flex-col gap-7 p-5 sm:p-6"
         >
           <section>
             <h3 className="font-serif text-xl font-medium tracking-tight text-slate-950">
@@ -952,7 +959,7 @@ export function SettingsModal({
               Version {APP_VERSION}
             </button>
             {versionClicks >= 3 && !advancedRevealed && (
-              <span className="text-xs text-slate-400">
+              <span className="surface-enter text-xs text-slate-400">
                 Keep clicking…
               </span>
             )}
@@ -961,7 +968,7 @@ export function SettingsModal({
       )}
 
       {tab === "advanced" && advancedRevealed && (
-        <div role="tabpanel" aria-labelledby={advancedTabId}>
+        <div key="advanced" role="tabpanel" aria-labelledby={advancedTabId} className="surface-enter">
           {advancedLoading && advanced === null && (
             <p className="p-5 text-xs text-slate-400 sm:p-6">
               Loading advanced settings…

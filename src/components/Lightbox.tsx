@@ -26,7 +26,7 @@ import { InlineError } from "./InlineError";
 import { Modal } from "./Modal";
 
 const SMALL_SECONDARY =
-  "inline-flex items-center justify-center rounded-full border border-slate-300/80 bg-white/70 px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50";
+  "btn-press inline-flex items-center justify-center rounded-full border border-slate-300/80 bg-white/70 px-3.5 py-2 text-xs font-medium text-slate-700 hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50";
 
 export function Lightbox({
   generation,
@@ -83,6 +83,7 @@ export function Lightbox({
   const [copiedField, setCopiedField] = useState<"prompt" | "seed" | null>(
     null,
   );
+  const [navDir, setNavDir] = useState<-1 | 0 | 1>(0);
   const copyTimer = useRef<number | null>(null);
   const fieldTimer = useRef<number | null>(null);
   const moveTimer = useRef<number | null>(null);
@@ -155,9 +156,11 @@ export function Lightbox({
       }
       if (event.key === "ArrowLeft" && onPrev !== undefined) {
         event.preventDefault();
+        setNavDir(-1);
         onPrev();
       } else if (event.key === "ArrowRight" && onNext !== undefined) {
         event.preventDefault();
+        setNavDir(1);
         onNext();
       }
     }
@@ -329,7 +332,7 @@ export function Lightbox({
                   ? "bg-white"
                   : "checkerboard"
               : "bg-slate-100/90"
-          } relative flex min-h-[22rem] items-center justify-center p-4 md:min-h-[34rem]`}
+          } relative flex min-h-[22rem] items-center justify-center p-4 transition-colors duration-200 md:min-h-[34rem]`}
         >
           {(generation.isRgba || parentGen !== null) && !imageFailed && (
             <div className="absolute left-3 top-3 z-20 flex flex-wrap items-center gap-1.5">
@@ -375,10 +378,13 @@ export function Lightbox({
           {onPrev !== undefined && (
             <button
               type="button"
-              onClick={onPrev}
+              onClick={() => {
+                setNavDir(-1);
+                onPrev();
+              }}
               aria-label="Previous image"
               title="Previous image (←)"
-              className="absolute left-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-slate-300/70 bg-white/95 text-slate-700 shadow-sm transition-colors hover:bg-white hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+              className="btn-press absolute left-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-slate-300/70 bg-white/95 text-slate-700 shadow-sm hover:bg-white hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -442,21 +448,26 @@ export function Lightbox({
             </div>
           ) : (
             <img
+              key={generation.id}
+              data-dir={navDir}
               src={convertFileSrc(joinPath(workspacePath, generation.filename))}
               alt={generation.prompt}
               width={generation.width}
               height={generation.height}
               onError={() => setImageFailed(true)}
-              className="max-h-[68vh] w-auto max-w-full rounded-xl object-contain shadow-[0_18px_45px_-20px_rgba(30,22,12,0.55)]"
+              className="lightbox-image-enter max-h-[68vh] w-auto max-w-full rounded-xl object-contain shadow-[0_18px_45px_-20px_rgba(30,22,12,0.55)]"
             />
           )}
           {onNext !== undefined && (
             <button
               type="button"
-              onClick={onNext}
+              onClick={() => {
+                setNavDir(1);
+                onNext();
+              }}
               aria-label="Next image"
               title="Next image (→)"
-              className="absolute right-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-slate-300/70 bg-white/95 text-slate-700 shadow-sm transition-colors hover:bg-white hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+              className="btn-press absolute right-3 top-1/2 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-slate-300/70 bg-white/95 text-slate-700 shadow-sm hover:bg-white hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
             >
               <svg
                 viewBox="0 0 24 24"
@@ -717,7 +728,7 @@ export function Lightbox({
               <p
                 role="status"
                 aria-live="polite"
-                className="mt-1.5 text-xs font-medium text-emerald-700"
+                className="surface-enter mt-1.5 text-xs font-medium text-emerald-700"
               >
                 {moveNotice}
               </p>
@@ -725,7 +736,7 @@ export function Lightbox({
 
             <div className="mt-4 border-t border-slate-200/70 pt-4">
               {confirmDelete ? (
-                <div className="rounded-2xl border border-red-200/80 bg-red-50/70 p-3">
+                <div className="surface-enter rounded-2xl border border-red-200/80 bg-red-50/70 p-3">
                   <p className="text-xs font-medium text-red-900">
                     Delete this image permanently?
                   </p>

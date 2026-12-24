@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
+import { supportsTopLayerExit } from "../hooks/usePresence";
+
 export type ModalCloseBehavior = "any" | "closerequest" | "none";
 
 export function Modal({
@@ -22,6 +24,7 @@ export function Modal({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const closingRef = useRef(false);
   const close = useRef(onClose);
   close.current = onClose;
   const requestClose = useRef(onRequestClose);
@@ -29,15 +32,50 @@ export function Modal({
   const closedByRef = useRef(closedBy);
   closedByRef.current = closedBy;
 
-  function attemptClose() {
+  function closeWithAnimation() {
     const element = dialog.current;
-    if (element === null) {
+    if (element === null || !element.open || closingRef.current) {
       return;
     }
     if (requestClose.current !== undefined && !requestClose.current()) {
       return;
     }
-    element.close();
+    if (supportsTopLayerExit()) {
+      element.close();
+      return;
+    }
+    closingRef.current = true;
+    element.setAttribute("data-closing", "");
+    const animations = element.getAnimations?.({ subtree: true }) ?? [];
+    if (animations.length === 0) {
+      element.removeAttribute("data-closing");
+      closingRef.current = false;
+      element.close();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (element.hasAttribute("data-closing")) {
+        element.removeAttribute("data-closing");
+        closingRef.current = false;
+        if (element.open) {
+          element.close();
+        }
+      }
+    }, 360);
+    void Promise.allSettled(animations.map((anim) => anim.finished)).then(() => {
+      window.clearTimeout(timer);
+      if (element.hasAttribute("data-closing")) {
+        element.removeAttribute("data-closing");
+        closingRef.current = false;
+        if (element.open) {
+          element.close();
+        }
+      }
+    });
+  }
+
+  function attemptClose() {
+    closeWithAnimation();
   }
 
   useEffect(() => {
@@ -62,14 +100,12 @@ export function Modal({
       close.current();
     };
     const handleCancel = (event: Event) => {
+      event.preventDefault();
       if (closedByRef.current === "none") {
-        event.preventDefault();
         requestClose.current?.();
         return;
       }
-      if (requestClose.current !== undefined && !requestClose.current()) {
-        event.preventDefault();
-      }
+      closeWithAnimation();
     };
     element.addEventListener("close", handleClose);
     element.addEventListener("cancel", handleCancel);
@@ -97,10 +133,7 @@ export function Modal({
         pressedOutside &&
         isOutside(event)
       ) {
-        if (requestClose.current !== undefined && !requestClose.current()) {
-          return;
-        }
-        element.close();
+        closeWithAnimation();
       }
     };
 

@@ -20,6 +20,11 @@
     color-scheme: light dark;
     accent-color: light-dark(#b45309, #f59e0b);
     scrollbar-color: light-dark(#94a3b8, #4b5563) light-dark(#e2e8f0, #1b1f24);
+    --ease-out-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-in-quick: cubic-bezier(0.4, 0, 1, 1);
+    --dur-fast: 140ms;
+    --dur-med: 200ms;
+    --dur-panel: 240ms;
   }
 
   :root:has(> head > meta[name="color-scheme"][content="dark"]) {
@@ -107,15 +112,320 @@
     max-height: none;
     background: transparent;
     overflow: visible;
+    opacity: 0;
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: var(--dur-fast);
+    transition-timing-function: var(--ease-in-quick);
+    transition-behavior: allow-discrete;
   }
 
-  dialog.modal-panel[open] {
+  @media (prefers-reduced-motion: no-preference) {
+    dialog.modal-panel {
+      transform: translateY(0.45rem) scale(0.985);
+    }
+  }
+
+  dialog.modal-panel[open]:where(:not([data-closing])) {
     display: flex;
     max-height: 100dvh;
+    opacity: 1;
+    transition-duration: 190ms;
+    transition-timing-function: var(--ease-out-smooth);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    dialog.modal-panel[open]:where(:not([data-closing])) {
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  dialog.modal-panel[open][data-closing] {
+    display: flex;
+    max-height: 100dvh;
+    opacity: 0;
+    pointer-events: none;
   }
 
   dialog.modal-panel::backdrop {
+    background-color: rgb(2 6 23 / 0);
+    transition-property: background-color, display, overlay;
+    transition-duration: var(--dur-fast);
+    transition-timing-function: ease-out;
+    transition-behavior: allow-discrete;
+  }
+
+  dialog.modal-panel[open]:where(:not([data-closing]))::backdrop {
     background-color: rgb(2 6 23 / 0.58);
+    transition-duration: 190ms;
+  }
+
+  dialog.modal-panel[open][data-closing]::backdrop {
+    background-color: rgb(2 6 23 / 0);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    dialog.modal-panel,
+    dialog.modal-panel::backdrop {
+      transition-duration: 100ms;
+    }
+  }
+
+  /* Smooth intrinsic-height expand/collapse via CSS grid (works on both Chromium and WebKitGTK). */
+  .collapsible-panel {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      grid-template-rows var(--dur-panel) var(--ease-out-smooth),
+      opacity var(--dur-med) ease-out,
+      visibility 0s linear var(--dur-panel);
+  }
+
+  .collapsible-panel[data-open="true"] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    visibility: visible;
+    transition:
+      grid-template-rows var(--dur-panel) var(--ease-out-smooth),
+      opacity var(--dur-med) ease-out,
+      visibility 0s linear 0s;
+  }
+
+  .collapsible-panel-inner {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .collapsible-panel-content {
+    transition: transform var(--dur-panel) var(--ease-out-smooth);
+  }
+
+  .collapsible-panel[data-slide="up"] .collapsible-panel-content {
+    transform: translateY(-0.375rem);
+  }
+
+  .collapsible-panel[data-slide="down"] .collapsible-panel-content {
+    transform: translateY(0.75rem) scale(0.99);
+    transform-origin: bottom center;
+  }
+
+  .collapsible-panel[data-open="true"] .collapsible-panel-content {
+    transform: translateY(0) scale(1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .collapsible-panel {
+      transition:
+        opacity 120ms ease-out,
+        visibility 0s linear 120ms;
+    }
+
+    .collapsible-panel[data-open="true"] {
+      transition:
+        opacity 120ms ease-out,
+        visibility 0s linear 0s;
+    }
+
+    .collapsible-panel[data-slide="up"] .collapsible-panel-content,
+    .collapsible-panel[data-slide="down"] .collapsible-panel-content,
+    .collapsible-panel-content {
+      transform: none;
+      transition: none;
+    }
+  }
+
+  /* Prompt bar collapsed floating button morph */
+  .prompt-fab {
+    transition-property: opacity, transform, border-color, color, box-shadow;
+    transition-duration: 180ms;
+    transition-timing-function: var(--ease-out-smooth);
+    transform-origin: center;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .prompt-fab {
+      transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+      transition-timing-function: linear(0, 0.45 18%, 1.05 42%, 0.99 68%, 1);
+    }
+  }
+
+  .prompt-fab[data-visible="true"] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .prompt-fab[data-visible="false"] {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .prompt-fab[data-visible="true"] {
+      transform: scale(1) translateY(0);
+    }
+
+    .prompt-fab[data-visible="false"] {
+      transform: scale(0.78) translateY(0.5rem);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .prompt-fab {
+      transition-duration: 110ms;
+    }
+  }
+
+  /* Origin-anchored popovers (+ LoRA, Helpers) */
+  .popover-surface {
+    transform-origin: bottom left;
+    opacity: 1;
+    transition-property: opacity, transform;
+    transition-duration: 180ms;
+    transition-timing-function: var(--ease-out-smooth);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .popover-surface {
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .popover-surface[data-closing] {
+    opacity: 0;
+    pointer-events: none;
+    transition-duration: 130ms;
+    transition-timing-function: var(--ease-in-quick);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .popover-surface[data-closing] {
+      transform: translateY(0.375rem) scale(0.95);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .popover-surface {
+      transition-duration: 100ms;
+    }
+  }
+
+  /* Smooth entry for conditional notices, chips, confirmations, and panels */
+  .surface-enter {
+    animation: surface-fade-in 170ms ease-out both;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .surface-enter {
+      animation: surface-enter-motion 200ms var(--ease-out-smooth) both;
+    }
+  }
+
+  /* Smooth image load fade-in */
+  .img-fade {
+    opacity: 0;
+    transition: opacity 220ms ease-out;
+  }
+
+  .img-fade[data-loaded="true"] {
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .img-fade {
+      transition-duration: 100ms;
+    }
+  }
+
+  /* Lightbox directional crossfade */
+  .lightbox-image-enter {
+    animation: surface-fade-in 150ms ease-out both;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .lightbox-image-enter[data-dir="1"] {
+      animation: lightbox-slide-next 180ms var(--ease-out-smooth) both;
+    }
+
+    .lightbox-image-enter[data-dir="-1"] {
+      animation: lightbox-slide-prev 180ms var(--ease-out-smooth) both;
+    }
+
+    .lightbox-image-enter[data-dir="0"] {
+      animation: surface-enter-motion 180ms var(--ease-out-smooth) both;
+    }
+  }
+
+  /* Onboarding step directional slide */
+  .step-enter {
+    animation: surface-fade-in 160ms ease-out both;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .step-enter[data-dir="1"] {
+      animation: step-slide-next 220ms var(--ease-out-smooth) both;
+    }
+
+    .step-enter[data-dir="-1"] {
+      animation: step-slide-prev 220ms var(--ease-out-smooth) both;
+    }
+  }
+
+  /* Subtle tactile press feedback on pill & icon buttons */
+  @media (prefers-reduced-motion: no-preference) {
+    .btn-press {
+      transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+      transition-duration: 150ms;
+      transition-timing-function: ease-out;
+    }
+
+    .btn-press:active:not(:disabled) {
+      transform: scale(0.965);
+    }
+  }
+
+  /* Anchor-positioned sliding tab underline with static border fallback */
+  .tab-list-anchored {
+    position: relative;
+  }
+
+  .tab-list-anchored::before {
+    content: "";
+    position: absolute;
+    position-anchor: var(--active-tab-anchor);
+    inset-block-end: 0;
+    inset-inline-start: anchor(self-start);
+    inset-inline-end: anchor(self-end);
+    block-size: 2px;
+    border-radius: 9999px;
+    background: light-dark(#b45309, #f59e0b);
+    pointer-events: none;
+  }
+
+  @media (forced-colors: active) {
+    .tab-list-anchored::before {
+      background: CanvasText;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .tab-list-anchored::before {
+      transition: inset 200ms var(--ease-out-smooth);
+    }
+  }
+
+  .tab-item-active {
+    anchor-name: var(--active-tab-anchor);
+  }
+
+  @supports not (position-anchor: --active) {
+    .tab-list-anchored::before {
+      content: none;
+    }
+
+    .tab-item-active {
+      border-block-end: 2px solid light-dark(#b45309, #f59e0b);
+    }
   }
 
   dialog:modal {
@@ -300,25 +610,70 @@
   }
 }
 
+/* Top-level @starting-style rules for modals and origin-anchored popovers */
+@starting-style {
+  dialog.modal-panel[open]:where(:not([data-closing])) {
+    opacity: 0;
+  }
+
+  dialog.modal-panel[open]:where(:not([data-closing]))::backdrop {
+    background-color: rgb(2 6 23 / 0);
+  }
+
+  .popover-surface {
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  dialog.modal-panel[open] {
-    animation: modal-panel-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
+  @starting-style {
+    dialog.modal-panel[open]:where(:not([data-closing])) {
+      transform: translateY(0.6rem) scale(0.98);
+    }
 
-  dialog.modal-panel[open]::backdrop {
-    animation: modal-backdrop-in 180ms ease-out;
-  }
-}
-
-@keyframes modal-panel-in {
-  from {
-    opacity: 0;
-    transform: translateY(0.5rem) scale(0.98);
+    .popover-surface {
+      transform: translateY(0.375rem) scale(0.95);
+    }
   }
 }
 
-@keyframes modal-backdrop-in {
+@keyframes surface-fade-in {
   from {
     opacity: 0;
+  }
+}
+
+@keyframes surface-enter-motion {
+  from {
+    opacity: 0;
+    transform: translateY(0.3rem);
+  }
+}
+
+@keyframes lightbox-slide-next {
+  from {
+    opacity: 0;
+    transform: translateX(0.5rem) scale(0.99);
+  }
+}
+
+@keyframes lightbox-slide-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-0.5rem) scale(0.99);
+  }
+}
+
+@keyframes step-slide-next {
+  from {
+    opacity: 0;
+    transform: translateX(0.75rem);
+  }
+}
+
+@keyframes step-slide-prev {
+  from {
+    opacity: 0;
+    transform: translateX(-0.75rem);
   }
 }

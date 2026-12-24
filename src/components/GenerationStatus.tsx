@@ -119,6 +119,7 @@ function describeStage(
 export function GenerationStatus({ state }: { state: ImageGenerationState }) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewLoaded, setPreviewLoaded] = useState(false);
   const generating = state.status === "generating";
   const latestPreview =
     state.status === "generating" ? (state.progress?.previewDataUrl ?? null) : null;
@@ -143,6 +144,12 @@ export function GenerationStatus({ state }: { state: ImageGenerationState }) {
       setPreviewUrl(latestPreview);
     }
   }, [latestPreview]);
+
+  useEffect(() => {
+    if (previewUrl === null) {
+      setPreviewLoaded(false);
+    }
+  }, [previewUrl]);
 
   if (state.status === "idle") {
     return null;
@@ -171,7 +178,7 @@ export function GenerationStatus({ state }: { state: ImageGenerationState }) {
 
   return (
     <div
-      className={`${stage.themeClass} flex items-center gap-3.5 rounded-2xl border px-3.5 py-3 transition-colors duration-300`}
+      className={`${stage.themeClass} surface-enter flex items-center gap-3.5 rounded-2xl border px-3.5 py-3 transition-colors duration-300`}
       style={{
         backgroundColor: "var(--step-bg)",
         borderColor: "var(--step-border)",
@@ -183,7 +190,9 @@ export function GenerationStatus({ state }: { state: ImageGenerationState }) {
         <img
           src={previewUrl}
           alt="Live generation preview"
-          className="size-14 shrink-0 rounded-xl border bg-white object-cover shadow-xs"
+          data-loaded={previewLoaded}
+          onLoad={() => setPreviewLoaded(true)}
+          className="img-fade size-14 shrink-0 rounded-xl border bg-white object-cover shadow-xs"
           style={{ borderColor: "var(--step-border)" }}
         />
       )}

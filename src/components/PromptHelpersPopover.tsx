@@ -1,4 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
+
+import { usePresence } from "../hooks/usePresence";
 
 import {
   loadPromptHistoryPrefs,
@@ -42,7 +44,9 @@ export function PromptHelpersPopover({
   const tabRefs = useRef<Partial<Record<HelperTabId, HTMLButtonElement | null>>>(
     {},
   );
+  const panelPresence = usePresence<HTMLDivElement>(open, 220);
   const baseId = useId();
+  const tabAnchorName = `--helpers-tab-${baseId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   const dedupedRecent = useMemo(
     () => visibleRecentPrompts(recentPrompts, historyPrefs, 10),
@@ -212,7 +216,7 @@ export function PromptHelpersPopover({
         aria-controls={open ? panelId : undefined}
         onClick={() => setOpen((current) => !current)}
         title="Insert natural-language prompt details, starters, or recent prompts"
-        className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50 ${
+        className={`btn-press inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50 ${
           open
             ? "border-amber-400/80 bg-amber-50 text-amber-950"
             : "border-slate-300/80 bg-white/70 text-slate-600 hover:border-slate-400 hover:text-slate-900"
@@ -234,12 +238,14 @@ export function PromptHelpersPopover({
         Helpers
       </button>
 
-      {open && (
+      {panelPresence.mounted && (
         <div
+          ref={panelPresence.ref}
           id={panelId}
           role="dialog"
           aria-label="Prompt helpers"
-          className="absolute bottom-full left-0 z-40 mb-3 w-[min(24rem,calc(100vw-2rem))] rounded-3xl border border-slate-200 bg-raised p-4 shadow-[0_20px_50px_-20px_rgba(65,50,30,0.4)]"
+          data-closing={panelPresence.closing ? "" : undefined}
+          className="popover-surface absolute bottom-full left-0 z-40 mb-3 w-[min(24rem,calc(100vw-2rem))] rounded-3xl border border-slate-200 bg-raised p-4 shadow-[0_20px_50px_-20px_rgba(65,50,30,0.4)]"
         >
           <div className="flex items-start justify-between gap-3">
             <div>
@@ -266,7 +272,8 @@ export function PromptHelpersPopover({
             <div
               role="tablist"
               aria-label="Prompt helper categories"
-              className="flex min-w-0 flex-1 gap-4 overflow-x-auto"
+              style={{ "--active-tab-anchor": tabAnchorName } as CSSProperties}
+              className="tab-list-anchored flex min-w-0 flex-1 gap-4 overflow-x-auto"
             >
               {tabs.map((tab, index) => {
                 const selected = activeTab === tab.id;
@@ -285,17 +292,11 @@ export function PromptHelpersPopover({
                     onKeyDown={(event) => handleTabKeyDown(event, index)}
                     className={`relative shrink-0 whitespace-nowrap pb-2 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
                       selected
-                        ? "text-amber-900"
+                        ? "tab-item-active text-amber-900"
                         : "text-slate-500 hover:text-slate-900"
                     }`}
                   >
                     {tab.label}
-                    {selected && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-x-0 bottom-0 border-b-2 border-amber-700"
-                      />
-                    )}
                   </button>
                 );
               })}
@@ -312,7 +313,7 @@ export function PromptHelpersPopover({
           </div>
 
           {previousPrompt !== null && (
-            <div className="mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-amber-200/80 bg-amber-50/80 px-3 py-1.5 text-xs text-amber-950">
+            <div className="surface-enter mt-2.5 flex items-center justify-between gap-2 rounded-2xl border border-amber-200/80 bg-amber-50/80 px-3 py-1.5 text-xs text-amber-950">
               <span>Replaced your previous prompt.</span>
               <button
                 type="button"
@@ -328,7 +329,7 @@ export function PromptHelpersPopover({
             role="tabpanel"
             aria-labelledby={`${baseId}-tab-details`}
             hidden={activeTab !== "details"}
-            className="mt-3 max-h-72 space-y-3 overflow-y-auto pr-1"
+            className="surface-enter mt-3 max-h-72 space-y-3 overflow-y-auto pr-1"
           >
             {phraseGroups.map((group) => (
               <div key={group.id}>
@@ -354,7 +355,7 @@ export function PromptHelpersPopover({
                             togglePromptPhrase(prompt, phrase.text),
                           );
                         }}
-                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+                        className={`btn-press inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
                           active
                             ? "border-amber-400/90 bg-amber-50 text-amber-950"
                             : "border-slate-200/90 bg-white/80 text-slate-700 hover:border-amber-400 hover:bg-white hover:text-slate-950"
@@ -387,7 +388,7 @@ export function PromptHelpersPopover({
             role="tabpanel"
             aria-labelledby={`${baseId}-tab-starters`}
             hidden={activeTab !== "starters"}
-            className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1"
+            className="surface-enter mt-3 max-h-72 space-y-2 overflow-y-auto pr-1"
           >
             {starters.map((starter) => (
               <button
@@ -416,10 +417,10 @@ export function PromptHelpersPopover({
               role="tabpanel"
               aria-labelledby={`${baseId}-tab-recent`}
               hidden={activeTab !== "recent"}
-              className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1.5 pt-1"
+              className="surface-enter mt-3 max-h-72 space-y-2 overflow-y-auto pr-1.5 pt-1"
             >
               {confirmClearRecent && (
-                <div className="rounded-2xl border border-red-200/80 bg-red-50/80 p-3">
+                <div className="surface-enter rounded-2xl border border-red-200/80 bg-red-50/80 p-3">
                   <p className="text-xs font-medium text-red-900">
                     Clear all recent prompts?
                   </p>

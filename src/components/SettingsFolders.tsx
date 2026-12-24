@@ -21,7 +21,7 @@ import { InlineError } from "./InlineError";
 import { ModelPackProgress } from "./ModelPackProgress";
 
 const ACTION_BUTTON =
-  "inline-flex h-9 items-center justify-center rounded-full border border-slate-300/80 bg-white/70 px-3.5 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50";
+  "btn-press inline-flex h-9 items-center justify-center rounded-full border border-slate-300/80 bg-white/70 px-3.5 text-xs font-medium text-slate-700 hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50";
 
 function folderFailure(message: string, hint: string | null = null): CommandFailure {
   return { message, hint };
@@ -218,7 +218,7 @@ export function WorkspaceSettings({
       )}
 
       {notice !== null && (
-        <p role="status" className="mt-3 text-xs text-slate-500">
+        <p role="status" className="surface-enter mt-3 text-xs text-slate-500">
           {notice}
         </p>
       )}
@@ -227,7 +227,7 @@ export function WorkspaceSettings({
         <div
           role="group"
           aria-labelledby={confirmId}
-          className="mt-3 rounded-2xl border border-slate-200 bg-white/75 p-3.5"
+          className="surface-enter mt-3 rounded-2xl border border-slate-200 bg-white/75 p-3.5"
         >
           <p id={confirmId} className="text-xs font-semibold text-slate-800">
             {existing ? "Open this workspace?" : "Create a new workspace here?"}
@@ -498,7 +498,7 @@ export function ModelsSettings({
         <div
           role="group"
           aria-labelledby={confirmId}
-          className="mt-3 rounded-2xl border border-amber-200/80 bg-amber-50/70 p-3.5"
+          className="surface-enter mt-3 rounded-2xl border border-amber-200/80 bg-amber-50/70 p-3.5"
         >
           <p id={confirmId} className="text-xs font-semibold text-amber-950">
             Use this folder before its models are ready?

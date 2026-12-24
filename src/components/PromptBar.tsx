@@ -8,6 +8,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 import type { ImageGenerationState } from "../hooks/useImageGeneration";
+import { usePresence } from "../hooks/usePresence";
 import {
   ASPECT_RATIOS,
   fileNameFromPath,
@@ -49,7 +50,7 @@ function ReferenceChip({
 
   return (
     <div
-      className="flex min-w-0 items-center gap-2 rounded-2xl border border-slate-200/80 bg-white/80 py-1.5 pl-1.5 pr-1.5 shadow-sm"
+      className="surface-enter flex min-w-0 items-center gap-2 rounded-2xl border border-slate-200/80 bg-white/80 py-1.5 pl-1.5 pr-1.5 shadow-sm"
       title={path}
     >
       <span className="checkerboard flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200/80">
@@ -172,9 +173,25 @@ export function PromptBar({
   const [savedLoras, setSavedLoras] = useState<SavedLora[]>([]);
   const [pickerError, setPickerError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
+  const [footerOverflowVisible, setFooterOverflowVisible] = useState(open);
+  const loraPresence = usePresence<HTMLDivElement>(loraOpen, 220);
   const loraContainer = useRef<HTMLDivElement>(null);
   const loraTrigger = useRef<HTMLButtonElement>(null);
   const promptInput = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setFooterOverflowVisible(false);
+      setLoraOpen(false);
+      return;
+    }
+    // Wait until the expand transition finishes before allowing upward popovers
+    // to overflow outside the footer wrapper.
+    const timer = window.setTimeout(() => {
+      setFooterOverflowVisible(true);
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [open]);
 
   const generating = generationState.status === "generating";
   const stopping = generating && generationState.stopping;
@@ -437,65 +454,88 @@ export function PromptBar({
           ? `Generate ${variationCount}`
           : "Generate";
 
-  if (!open) {
-    const attachmentCount = references.length + loras.length;
-    return (
-      <>
-        {dragActive && (
-          <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-canvas/85 p-6">
-            <div className="rounded-[28px] border border-dashed border-amber-500 bg-amber-50/95 px-8 py-6 text-sm font-medium text-amber-950 shadow-lg">
-              Drop image to add as reference
-            </div>
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={() => onOpenChange(true, true)}
-          aria-expanded={false}
-          aria-controls="prompt-bar-panel"
-          aria-label="Open prompt bar"
-          title="Write a prompt"
-          className="fixed bottom-4 left-4 z-20 flex size-12 items-center justify-center rounded-full border border-slate-300/80 bg-white/95 text-slate-700 shadow-[0_10px_30px_-12px_rgba(62,51,38,0.5)] transition-colors hover:border-amber-500 hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 sm:bottom-5 sm:left-6"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-            className="size-5"
-          >
-            <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            <path d="M8 9h.01M12 9h.01M16 9h.01" />
-          </svg>
-          {attachmentCount > 0 && (
-            <span className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full bg-amber-600 text-[10px] font-semibold text-white">
-              {attachmentCount}
-            </span>
-          )}
-        </button>
-      </>
-    );
-  }
+  const attachmentCount = references.length + loras.length;
 
   return (
-    <footer className="relative z-20 shrink-0 border-t border-slate-200/70 bg-gradient-to-t from-prompt-from via-prompt-via to-canvas px-3 pb-4 pt-3 sm:px-5 sm:pb-5">
-      <div className="mx-auto w-full max-w-6xl">
+    <>
+      {dragActive && !open && (
+        <div className="surface-enter pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-canvas/85 p-6">
+          <div className="rounded-[28px] border border-dashed border-amber-500 bg-amber-50/95 px-8 py-6 text-sm font-medium text-amber-950 shadow-lg">
+            Drop image to add as reference
+          </div>
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={() => onOpenChange(true, true)}
+        aria-expanded={open}
+        aria-controls="prompt-bar-panel"
+        aria-label="Open prompt bar"
+        aria-hidden={open || undefined}
+        tabIndex={open ? -1 : 0}
+        data-visible={!open}
+        title="Write a prompt"
+        className="prompt-fab btn-press fixed bottom-4 left-4 z-20 flex size-12 items-center justify-center rounded-full border border-slate-300/80 bg-white/95 text-slate-700 shadow-[0_10px_30px_-12px_rgba(62,51,38,0.5)] hover:border-amber-500 hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 sm:bottom-5 sm:left-6"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+          className="size-5"
+        >
+          <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          <path d="M8 9h.01M12 9h.01M16 9h.01" />
+        </svg>
+        {attachmentCount > 0 && (
+          <span className="surface-enter absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full bg-amber-600 text-[10px] font-semibold text-white">
+            {attachmentCount}
+          </span>
+        )}
+      </button>
+
+      <footer
+        data-open={open}
+        data-slide="down"
+        aria-hidden={!open || undefined}
+        inert={!open || undefined}
+        onTransitionEnd={(event) => {
+          if (
+            open &&
+            event.target === event.currentTarget &&
+            event.propertyName === "grid-template-rows"
+          ) {
+            setFooterOverflowVisible(true);
+          }
+        }}
+        className={`collapsible-panel relative z-20 shrink-0 transition-[border-color] duration-200 ${
+          open ? "border-t border-slate-200/70" : "border-t border-transparent"
+        }`}
+      >
         <div
-          id="prompt-bar-panel"
-          className={`relative rounded-[28px] border bg-raised p-3 shadow-[0_18px_50px_-28px_rgba(74,58,38,0.55)] sm:p-4 ${
-            dragActive
-              ? "border-amber-500 ring-2 ring-amber-400/40"
-              : "border-white/80"
+          className={`collapsible-panel-inner ${
+            open && footerOverflowVisible ? "!overflow-visible" : ""
           }`}
         >
-          {dragActive && (
-            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-[28px] border border-amber-500/60 bg-amber-50/95 text-sm font-medium text-amber-900">
-              Drop images to add references
-            </div>
-          )}
+          <div className="collapsible-panel-content bg-gradient-to-t from-prompt-from via-prompt-via to-canvas px-3 pb-4 pt-3 sm:px-5 sm:pb-5">
+            <div className="mx-auto w-full max-w-6xl">
+              <div
+                id="prompt-bar-panel"
+                className={`relative rounded-[28px] border bg-raised p-3 shadow-[0_18px_50px_-28px_rgba(74,58,38,0.55)] transition-[border-color,box-shadow] duration-150 sm:p-4 ${
+                  dragActive
+                    ? "border-amber-500 ring-2 ring-amber-400/40"
+                    : "border-white/80"
+                }`}
+              >
+                {dragActive && (
+                  <div className="surface-enter pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-[28px] border border-amber-500/60 bg-amber-50/95 text-sm font-medium text-amber-900">
+                    Drop images to add references
+                  </div>
+                )}
 
           <div className="flex flex-col gap-3">
             <GenerationStatus state={generationState} />
@@ -583,11 +623,11 @@ export function PromptBar({
                 type="button"
                 onClick={() => onOpenChange(false)}
                 disabled={generating}
-                aria-expanded={true}
+                aria-expanded={open}
                 aria-controls="prompt-bar-panel"
                 aria-label="Collapse prompt bar"
                 title="Collapse prompt bar"
-                className="flex size-9 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
+                className="btn-press group flex size-9 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <svg
                   viewBox="0 0 24 24"
@@ -597,7 +637,7 @@ export function PromptBar({
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   aria-hidden="true"
-                  className="size-4"
+                  className="size-4 transition-transform duration-150 motion-safe:group-hover:translate-y-0.5 motion-reduce:transition-none"
                 >
                   <path d="M6 9l6 6 6-6" />
                 </svg>
@@ -624,7 +664,7 @@ export function PromptBar({
                 aria-pressed={isRgba}
                 onClick={() => onTransparentChange(!isRgba)}
                 title="Generate a PNG with a transparent background."
-                className={`inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 ${
+                className={`btn-press inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 ${
                   isRgba
                     ? "border-amber-400/80 bg-amber-50 text-amber-950"
                     : "border-slate-300/80 bg-white/70 text-slate-600 hover:border-slate-400 hover:text-slate-900"
@@ -715,7 +755,7 @@ export function PromptBar({
                       ? "LoRA attachments are available with the built-in engine."
                       : undefined
                   }
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-300/80 bg-white/70 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="btn-press inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-300/80 bg-white/70 px-3.5 text-xs font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   + LoRA
                   {loras.length > 0 && (
@@ -725,8 +765,12 @@ export function PromptBar({
                   )}
                 </button>
 
-                {loraOpen && (
-                  <div className="absolute bottom-full left-0 z-40 mb-3 w-80 rounded-3xl border border-slate-200 bg-raised p-4 shadow-[0_20px_50px_-20px_rgba(65,50,30,0.4)]">
+                {loraPresence.mounted && (
+                  <div
+                    ref={loraPresence.ref}
+                    data-closing={loraPresence.closing ? "" : undefined}
+                    className="popover-surface absolute bottom-full left-0 z-40 mb-3 w-80 rounded-3xl border border-slate-200 bg-raised p-4 shadow-[0_20px_50px_-20px_rgba(65,50,30,0.4)]"
+                  >
                     <div className="flex items-center justify-between gap-3">
                       <div>
                         <p className="text-sm font-medium text-slate-900">
@@ -856,7 +900,7 @@ export function PromptBar({
               {activeBinName !== null && (
                 <span
                   title={`New images will be saved in "${activeBinName}".`}
-                  className="inline-flex h-9 max-w-44 items-center gap-1 rounded-full bg-amber-50/90 px-3 text-xs font-medium text-amber-900"
+                  className="surface-enter inline-flex h-9 max-w-44 items-center gap-1 rounded-full bg-amber-50/90 px-3 text-xs font-medium text-amber-900"
                 >
                   <span aria-hidden="true" className="text-amber-600">→</span>
                   <span className="truncate">{activeBinName}</span>
@@ -874,7 +918,7 @@ export function PromptBar({
                       ? "Reference limit reached. Remove one to add another."
                       : "Add reference images"
                   }
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-dashed border-slate-300 bg-white/50 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-amber-600 hover:bg-white hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="btn-press inline-flex h-9 items-center gap-1.5 rounded-full border border-dashed border-slate-300 bg-white/50 px-3.5 text-xs font-medium text-slate-600 hover:border-amber-600 hover:bg-white hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <span aria-hidden="true" className="text-sm leading-none">
                     +
@@ -887,7 +931,7 @@ export function PromptBar({
                     disabled={stopping}
                     onClick={onStop}
                     title="Stop the current generation"
-                    className="inline-flex h-10 items-center gap-1.5 rounded-full border border-red-300/80 bg-white/70 px-4 text-sm font-medium text-red-700 transition-colors hover:border-red-400 hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="surface-enter btn-press inline-flex h-10 items-center gap-1.5 rounded-full border border-red-300/80 bg-white/70 px-4 text-sm font-medium text-red-700 hover:border-red-400 hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <svg
                       viewBox="0 0 24 24"
@@ -905,15 +949,18 @@ export function PromptBar({
                   disabled={generateDisabled}
                   onClick={onGenerate}
                   title="Generate an image (Enter)"
-                  className="inline-flex h-10 min-w-32 items-center justify-center rounded-full bg-slate-900 px-5 text-sm font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-raised disabled:cursor-not-allowed disabled:bg-slate-400"
+                  className="btn-press inline-flex h-10 min-w-32 items-center justify-center rounded-full bg-slate-900 px-5 text-sm font-medium text-slate-50 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-raised disabled:cursor-not-allowed disabled:bg-slate-400"
                 >
                   {generateLabel}
                 </button>
               </div>
             </div>
           </div>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
-    </footer>
+      </footer>
+    </>
   );
 }

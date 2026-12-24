@@ -28,7 +28,7 @@ const MASONRY_ROW = 1;
 const GALLERY_PAGE_SIZE = 36; // 6 x 6 images per page
 
 const CARD_ACTION_BUTTON =
-  "pointer-events-auto flex items-center justify-center rounded-full bg-white/95 text-slate-800 shadow-sm transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50";
+  "btn-press pointer-events-auto flex items-center justify-center rounded-full bg-white/95 text-slate-800 shadow-sm hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50";
 
 type GallerySize = "small" | "medium" | "large";
 type GallerySort = "newest" | "oldest" | "custom";
@@ -148,11 +148,13 @@ function GalleryCard({
   const fullSrc = convertFileSrc(filePath);
   const [thumbnailSrc, setThumbnailSrc] = useState<string | null>(null);
   const [thumbFailed, setThumbFailed] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">(
     "idle",
   );
   const copyTimer = useRef<number | null>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
 
   useEffect(() => {
     return () => {
@@ -184,6 +186,11 @@ function GalleryCard({
   }, [generation.filename, workspacePath]);
 
   const displaySrc = thumbnailSrc ?? (thumbFailed ? fullSrc : null);
+
+  useEffect(() => {
+    const img = imgRef.current;
+    setImageLoaded(Boolean(displaySrc && img?.complete && img.naturalWidth > 0));
+  }, [displaySrc]);
 
   const imageHeight =
     columnWidth > 0 && generation.width > 0
@@ -282,6 +289,7 @@ function GalleryCard({
         >
           {displaySrc !== null && (
             <img
+              ref={imgRef}
               src={displaySrc}
               alt={generation.prompt}
               width={generation.width}
@@ -289,13 +297,15 @@ function GalleryCard({
               loading="lazy"
               decoding="async"
               draggable={false}
+              data-loaded={imageLoaded}
+              onLoad={() => setImageLoaded(true)}
               onError={() => {
                 if (thumbnailSrc !== null) {
                   setThumbnailSrc(null);
                   setThumbFailed(true);
                 }
               }}
-              className="block h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.025] motion-reduce:transition-none"
+              className="img-fade block h-full w-full object-cover transition-[opacity,transform] duration-300 ease-out group-hover:scale-[1.025] motion-reduce:transition-opacity"
             />
           )}
         </button>
@@ -372,12 +382,12 @@ function GalleryCard({
         </span>
 
         <div
-          className={`pointer-events-none absolute inset-x-0 bottom-0 flex flex-nowrap items-center justify-center bg-gradient-to-t from-slate-950/80 via-slate-950/45 to-transparent pb-2.5 pt-10 transition-opacity duration-200 ${
+          className={`pointer-events-none absolute inset-x-0 bottom-0 flex flex-nowrap items-center justify-center bg-gradient-to-t from-slate-950/80 via-slate-950/45 to-transparent pb-2.5 pt-10 transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-opacity ${
             compactActions ? "gap-1 px-1.5" : "gap-1.5 px-2.5"
           } ${
             copyStatus !== "idle"
-              ? "opacity-100"
-              : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+              ? "opacity-100 motion-safe:translate-y-0"
+              : "opacity-0 motion-safe:translate-y-1.5 group-hover:opacity-100 group-focus-within:opacity-100 motion-safe:group-hover:translate-y-0 motion-safe:group-focus-within:translate-y-0"
           }`}
         >
           <button
@@ -1059,7 +1069,7 @@ export function Gallery({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [generations.length, size]);
+  }, [generations.length, size, activeBinId, page]);
 
   if (status === "failed") {
     return (
@@ -1098,7 +1108,7 @@ export function Gallery({
 
   if (generations.length === 0) {
     return (
-      <div className="flex min-h-[55vh] items-center justify-center">
+      <div className="surface-enter flex min-h-[55vh] items-center justify-center">
         <div className="flex w-full max-w-2xl flex-col items-center rounded-[32px] border border-dashed border-slate-300/90 bg-surface/70 px-6 py-14 text-center">
           <div className="flex size-14 items-center justify-center rounded-full border border-white/70 bg-white/85 shadow-sm">
             <span
@@ -1142,7 +1152,7 @@ export function Gallery({
           </h2>
         </div>
         {selectionActive ? (
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <div key="selection" className="surface-enter flex flex-wrap items-center justify-end gap-2">
             <span className="text-[13px] tabular-nums text-slate-500">
               {selectedIds.size} selected
             </span>
@@ -1212,7 +1222,7 @@ export function Gallery({
             </button>
           </div>
         ) : (
-          <div className="flex items-center gap-2">
+          <div key="controls" className="surface-enter flex items-center gap-2">
             <div
               role="group"
               aria-label="Thumbnail size"
@@ -1231,7 +1241,7 @@ export function Gallery({
                         ? "Medium thumbnails"
                         : "Large thumbnails"
                   }
-                  className={`h-7 rounded-full px-2 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+                  className={`btn-press h-7 rounded-full px-2 text-[11px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
                     size === option
                       ? "bg-slate-900 text-slate-50"
                       : "text-slate-600 hover:text-slate-900"
@@ -1252,7 +1262,7 @@ export function Gallery({
                   type="button"
                   aria-pressed={sort === option}
                   onClick={() => changeSort(option)}
-                  className={`h-7 rounded-full px-2.5 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+                  className={`btn-press h-7 rounded-full px-2.5 text-[11px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
                     sort === option
                       ? "bg-slate-900 text-slate-50"
                       : "text-slate-600 hover:text-slate-900"
@@ -1291,7 +1301,7 @@ export function Gallery({
             type="button"
             aria-pressed={filterFavorites}
             onClick={() => setFilterFavorites((v) => !v)}
-            className={`h-8 rounded-full border px-3 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+            className={`btn-press h-8 rounded-full border px-3 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
               filterFavorites
                 ? "border-amber-400/80 bg-amber-50 text-amber-950"
                 : "border-slate-300/80 bg-white/70 text-slate-600 hover:border-slate-400 hover:text-slate-900"
@@ -1303,7 +1313,7 @@ export function Gallery({
             type="button"
             aria-pressed={filterTransparent}
             onClick={() => setFilterTransparent((v) => !v)}
-            className={`h-8 rounded-full border px-3 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+            className={`btn-press h-8 rounded-full border px-3 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
               filterTransparent
                 ? "border-amber-400/80 bg-amber-50 text-amber-950"
                 : "border-slate-300/80 bg-white/70 text-slate-600 hover:border-slate-400 hover:text-slate-900"
@@ -1315,7 +1325,7 @@ export function Gallery({
             type="button"
             aria-pressed={filterEdits}
             onClick={() => setFilterEdits((v) => !v)}
-            className={`h-8 rounded-full border px-3 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+            className={`btn-press h-8 rounded-full border px-3 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
               filterEdits
                 ? "border-amber-400/80 bg-amber-50 text-amber-950"
                 : "border-slate-300/80 bg-white/70 text-slate-600 hover:border-slate-400 hover:text-slate-900"
@@ -1332,7 +1342,7 @@ export function Gallery({
                 setFilterTransparent(false);
                 setFilterEdits(false);
               }}
-              className="rounded-full px-2.5 py-1 text-xs font-medium text-slate-500 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+              className="surface-enter rounded-full px-2.5 py-1 text-xs font-medium text-slate-500 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
             >
               Clear filters
             </button>
@@ -1340,15 +1350,16 @@ export function Gallery({
         </div>
       )}
       {hasActiveFilters && ordered.length === 0 ? (
-        <div className="rounded-3xl border border-dashed border-slate-300/90 bg-surface/60 px-6 py-12 text-center">
+        <div className="surface-enter rounded-3xl border border-dashed border-slate-300/90 bg-surface/60 px-6 py-12 text-center">
           <p className="text-sm font-medium text-slate-700">
             No images match your current search or filters.
           </p>
         </div>
       ) : (
       <div
+        key={`${activeBinId ?? "all"}-${page}`}
         ref={gridRef}
-        className="grid gap-3"
+        className="surface-enter grid gap-3"
         style={{
           gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`,
           gridAutoRows: `${MASONRY_ROW}px`,
@@ -1396,7 +1407,7 @@ export function Gallery({
             disabled={page === 1}
             onClick={() => goToPage(page - 1)}
             aria-label="Previous page"
-            className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white/70 px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
+            className="btn-press inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white/70 px-3.5 py-2 text-xs font-medium text-slate-700 hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <svg
               viewBox="0 0 24 24"
@@ -1423,7 +1434,7 @@ export function Gallery({
             disabled={page === totalPages}
             onClick={() => goToPage(page + 1)}
             aria-label="Next page"
-            className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white/70 px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
+            className="btn-press inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white/70 px-3.5 py-2 text-xs font-medium text-slate-700 hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
           >
             Next
             <svg

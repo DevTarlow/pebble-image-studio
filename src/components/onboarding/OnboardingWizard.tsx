@@ -22,8 +22,14 @@ export function OnboardingWizard({
   onFinished: (setup: WorkspaceSnapshot) => void;
 }) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [stepDir, setStepDir] = useState<-1 | 1>(1);
   const [setup, setSetup] = useState(initialSetup);
   const hardware = useHardwareProbe();
+
+  function goToStep(next: 1 | 2 | 3) {
+    setStepDir(next >= step ? 1 : -1);
+    setStep(next);
+  }
 
   return (
     <StudioShell
@@ -47,7 +53,7 @@ export function OnboardingWizard({
                   aria-current={current ? "step" : undefined}
                 >
                   <span
-                    className={`grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold ${
+                    className={`grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold transition-colors duration-200 ${
                       complete
                         ? "bg-slate-900 text-slate-50"
                         : current
@@ -75,7 +81,7 @@ export function OnboardingWizard({
                     )}
                   </span>
                   <span
-                    className={`truncate text-xs font-medium ${
+                    className={`truncate text-xs font-medium transition-colors duration-200 ${
                       current ? "text-slate-900" : "text-slate-500"
                     }`}
                   >
@@ -84,7 +90,7 @@ export function OnboardingWizard({
                   {index < STEPS.length - 1 && (
                     <span
                       aria-hidden="true"
-                      className={`ml-1 h-px flex-1 ${
+                      className={`ml-1 h-px flex-1 transition-colors duration-200 ${
                         complete ? "bg-slate-400" : "bg-slate-200"
                       }`}
                     />
@@ -97,31 +103,33 @@ export function OnboardingWizard({
 
         <section className="mt-5 flex flex-1 items-start">
           <div className={CARD}>
-            {step === 1 && (
-              <HardwareStep
-                state={hardware.state}
-                onRetry={hardware.retry}
-                onContinue={() => setStep(2)}
-              />
-            )}
-            {step === 2 && (
-              <FoldersStep
-                setup={setup}
-                onSetupChange={setSetup}
-                onBack={() => setStep(1)}
-                onContinue={() => setStep(3)}
-              />
-            )}
-            {step === 3 && (
-              <DownloadStep
-                setup={setup}
-                onBack={() => setStep(2)}
-                onFinished={(completed) => {
-                  setSetup(completed);
-                  onFinished(completed);
-                }}
-              />
-            )}
+            <div key={step} data-dir={stepDir} className="step-enter">
+              {step === 1 && (
+                <HardwareStep
+                  state={hardware.state}
+                  onRetry={hardware.retry}
+                  onContinue={() => goToStep(2)}
+                />
+              )}
+              {step === 2 && (
+                <FoldersStep
+                  setup={setup}
+                  onSetupChange={setSetup}
+                  onBack={() => goToStep(1)}
+                  onContinue={() => goToStep(3)}
+                />
+              )}
+              {step === 3 && (
+                <DownloadStep
+                  setup={setup}
+                  onBack={() => goToStep(2)}
+                  onFinished={(completed) => {
+                    setSetup(completed);
+                    onFinished(completed);
+                  }}
+                />
+              )}
+            </div>
           </div>
         </section>
       </div>

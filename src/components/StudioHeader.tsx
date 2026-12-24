@@ -118,7 +118,7 @@ export function StudioHeader({
             type="button"
             disabled={binsLocked}
             onClick={onNewBin}
-            className="inline-flex h-9 items-center gap-1 rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:bg-white hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+            className="btn-press inline-flex h-9 items-center gap-1 rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-600 hover:border-slate-400 hover:bg-white hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span aria-hidden="true">+</span> New Bucket
           </button>
@@ -127,7 +127,7 @@ export function StudioHeader({
             aria-expanded={bucketsOpen}
             aria-controls="bucket-bar"
             onClick={onToggleBuckets}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+            className={`btn-press inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
               bucketsOpen || hasActiveBucket
                 ? "border-amber-400/80 bg-amber-50/80 text-amber-950 hover:border-amber-500"
                 : "border-slate-300/80 bg-white/70 text-slate-600 hover:border-slate-400 hover:bg-white hover:text-slate-900"
@@ -137,9 +137,23 @@ export function StudioHeader({
             {!bucketsOpen && hasActiveBucket && (
               <span
                 aria-hidden="true"
-                className="size-1.5 rounded-full bg-amber-600"
+                className="surface-enter size-1.5 rounded-full bg-amber-600"
               />
             )}
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              className={`size-3.5 shrink-0 opacity-70 transition-transform duration-200 motion-reduce:transition-none ${
+                bucketsOpen ? "rotate-180" : "rotate-0"
+              }`}
+            >
+              <path d="M4 6l4 4 4-4" />
+            </svg>
           </button>
         </div>
 
@@ -156,18 +170,18 @@ export function StudioHeader({
             />
             <span className="font-medium text-slate-600">{engine.label}</span>
             {engineRunning && (
-              <>
+              <span className="surface-enter inline-flex items-center gap-2">
                 <span aria-hidden="true" className="h-3.5 w-px bg-slate-300/80" />
                 <button
                   type="button"
                   disabled={engineBusy}
                   onClick={onFreeVram}
                   title="Stop the engine and release its VRAM now"
-                  className="-mr-1 rounded-full px-2 py-0.5 font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="btn-press -mr-1 rounded-full px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {engineBusy ? "Freeing…" : "Free VRAM"}
                 </button>
-              </>
+              </span>
             )}
           </div>
 
@@ -176,7 +190,7 @@ export function StudioHeader({
             aria-label="Open settings"
             title="Settings"
             onClick={onOpenSettings}
-            className="flex size-9 shrink-0 items-center justify-center rounded-full border border-slate-300/80 bg-white/60 text-slate-500 transition-colors hover:border-slate-400 hover:bg-white hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            className="btn-press group flex size-9 shrink-0 items-center justify-center rounded-full border border-slate-300/80 bg-white/60 text-slate-500 hover:border-slate-400 hover:bg-white hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
           >
             <svg
               viewBox="0 0 24 24"
@@ -186,7 +200,7 @@ export function StudioHeader({
               strokeLinecap="round"
               strokeLinejoin="round"
               aria-hidden="true"
-              className="size-4"
+              className="size-4 transition-transform duration-300 ease-out motion-safe:group-hover:rotate-[30deg] motion-reduce:transition-none"
             >
               <circle cx="12" cy="12" r="3.2" />
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10.6 3V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
