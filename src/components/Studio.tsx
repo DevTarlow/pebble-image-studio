@@ -1,4 +1,9 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+
+import {
+  DEFAULT_IDLE_UNLOAD_MINUTES,
+  getIdleUnloadMinutes,
+} from "../lib/generation";
 
 import { useHardwareProbe } from "../hooks/useHardwareProbe";
 import { useStudioWorkspace } from "../hooks/useStudioWorkspace";
@@ -125,6 +130,24 @@ function StudioWorkspace({
   const [orderedGenerations, setOrderedGenerations] = useState<Generation[]>(
     [],
   );
+  const [idleUnloadMinutes, setIdleUnloadMinutes] = useState<number>(
+    DEFAULT_IDLE_UNLOAD_MINUTES,
+  );
+  useEffect(() => {
+    let alive = true;
+    void getIdleUnloadMinutes()
+      .then((value) => {
+        if (alive) {
+          setIdleUnloadMinutes(value);
+        }
+      })
+      .catch(() => {
+        // Leave the default shown if settings cannot be read.
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
   const handleOrderedChange = useCallback((ordered: Generation[]) => {
     setOrderedGenerations(ordered);
   }, []);
@@ -220,6 +243,7 @@ function StudioWorkspace({
         engineStatus={engine.status}
         engineBusy={engine.busy}
         externalEndpoint={endpointActive}
+        idleUnloadMinutes={idleUnloadMinutes}
         onNewBin={() => setNewBinOpen(true)}
         onToggleBuckets={() => setBucketsOpen((current) => !current)}
         onFreeVram={requestFreeVram}
@@ -386,6 +410,7 @@ function StudioWorkspace({
           onClose={() => setSettingsOpen(false)}
           onBinsChanged={() => void refreshBins()}
           onAdvancedSaved={advancedSaved}
+          onIdleUnloadMinutesChanged={setIdleUnloadMinutes}
           onSetupChanged={(snapshot) => {
             onSetupChanged(snapshot);
             void engine.refresh();

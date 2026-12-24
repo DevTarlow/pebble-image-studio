@@ -13,6 +13,12 @@ import {
   type CommandFailure,
 } from "../lib/errors";
 import {
+  DEFAULT_IDLE_UNLOAD_MINUTES,
+  getIdleUnloadMinutes,
+  IDLE_UNLOAD_MINUTE_OPTIONS,
+  setIdleUnloadMinutes,
+} from "../lib/generation";
+import {
   getMemoryStatus,
   openEngineLog,
   type HardwareProfile,
@@ -295,6 +301,95 @@ function ThemeSelector() {
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+function IdleUnloadSelector({
+  onChanged,
+}: {
+  onChanged?: (minutes: number) => void;
+}) {
+  const [minutes, setMinutes] = useState<number>(DEFAULT_IDLE_UNLOAD_MINUTES);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<CommandFailure | null>(null);
+  const savedTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void getIdleUnloadMinutes()
+      .then((value) => {
+        if (alive) {
+          setMinutes(value);
+        }
+      })
+      .catch(() => {
+        // Leave the default shown if settings cannot be read.
+      });
+    return () => {
+      alive = false;
+      if (savedTimer.current !== null) {
+        window.clearTimeout(savedTimer.current);
+      }
+    };
+  }, []);
+
+  async function handleChange(next: number) {
+    setSaving(true);
+    setSaved(false);
+    setError(null);
+    try {
+      const persisted = await setIdleUnloadMinutes(next);
+      setMinutes(persisted);
+      onChanged?.(persisted);
+      setSaved(true);
+      if (savedTimer.current !== null) {
+        window.clearTimeout(savedTimer.current);
+      }
+      savedTimer.current = window.setTimeout(() => {
+        setSaved(false);
+        savedTimer.current = null;
+      }, 2500);
+    } catch (err: unknown) {
+      setError(describeCommandFailure(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="mt-4">
+      <label className="block text-xs font-medium text-slate-500">
+        Unload model after idle
+        <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
+          <select
+            value={minutes}
+            disabled={saving}
+            onChange={(event) => void handleChange(Number(event.target.value))}
+            className="h-9 rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+          >
+            {IDLE_UNLOAD_MINUTE_OPTIONS.map((option) => (
+              <option key={option} value={option}>
+                {option === 1
+                  ? "1 minute"
+                  : option === DEFAULT_IDLE_UNLOAD_MINUTES
+                    ? `${option} minutes (default)`
+                    : `${option} minutes`}
+              </option>
+            ))}
+          </select>
+          {saved && (
+            <span role="status" className="text-xs font-medium text-emerald-700">
+              Saved.
+            </span>
+          )}
+        </div>
+      </label>
+      <p className="mt-1 text-xs leading-4 text-slate-400">
+        Stops the engine and releases GPU memory after being idle.
+      </p>
+      {error !== null && <InlineError failure={error} />}
     </div>
   );
 }
@@ -685,6 +780,7 @@ export function SettingsModal({
   onClose,
   onBinsChanged,
   onAdvancedSaved,
+  onIdleUnloadMinutesChanged,
   onSetupChanged,
 }: {
   workspacePath: string;
@@ -695,6 +791,7 @@ export function SettingsModal({
   onClose: () => void;
   onBinsChanged: () => void;
   onAdvancedSaved: (settings: AdvancedSettings) => void;
+  onIdleUnloadMinutesChanged?: (minutes: number) => void;
   onSetupChanged: (snapshot: WorkspaceSnapshot) => void;
 }) {
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
@@ -824,6 +921,7 @@ export function SettingsModal({
               </p>
               <LiveMemoryDiagnostics />
               <ThemeSelector />
+              <IdleUnloadSelector onChanged={onIdleUnloadMinutesChanged} />
             </div>
             <WorkspaceSettings
               workspacePath={workspacePath}

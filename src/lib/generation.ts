@@ -75,8 +75,19 @@ export async function cancelGeneration(): Promise<boolean> {
   return invoke<boolean>("cancel_generation");
 }
 
+export const DEFAULT_IDLE_UNLOAD_MINUTES = 5;
+export const IDLE_UNLOAD_MINUTE_OPTIONS = [1, 2, 5, 10, 15, 30, 60] as const;
+
 export async function getEngineStatus(): Promise<EngineStatus> {
   return invoke<EngineStatus>("get_engine_status");
+}
+
+export async function getIdleUnloadMinutes(): Promise<number> {
+  return invoke<number>("get_idle_unload_minutes");
+}
+
+export async function setIdleUnloadMinutes(minutes: number): Promise<number> {
+  return invoke<number>("set_idle_unload_minutes", { minutes });
 }
 
 export function listenForGenerationProgress(

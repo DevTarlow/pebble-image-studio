@@ -4,7 +4,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -186,7 +186,7 @@ struct SidecarInner {
     binary: Option<PathBuf>,
     log_path: Option<PathBuf>,
     work_dir: Option<PathBuf>,
-    idle_timeout: Duration,
+    idle_timeout_ms: AtomicU64,
     vram_probe: fn() -> Option<u64>,
     lifecycle: AsyncMutex<()>,
     state: Mutex<EngineState>,
@@ -247,12 +247,13 @@ impl SidecarManager {
         idle_timeout: Duration,
         vram_probe: fn() -> Option<u64>,
     ) -> Self {
+        let timeout_ms = idle_timeout.as_millis().min(u128::from(u64::MAX)) as u64;
         Self {
             inner: Arc::new(SidecarInner {
                 binary,
                 log_path,
                 work_dir,
-                idle_timeout,
+                idle_timeout_ms: AtomicU64::new(timeout_ms),
                 vram_probe,
                 lifecycle: AsyncMutex::new(()),
                 state: Mutex::new(EngineState::default()),
@@ -262,6 +263,17 @@ impl SidecarManager {
                 }),
             }),
         }
+    }
+
+    pub fn idle_timeout(&self) -> Duration {
+        Duration::from_millis(self.inner.idle_timeout_ms.load(Ordering::Acquire))
+    }
+
+    pub fn set_idle_timeout(&self, timeout: Duration) {
+        let timeout_ms = timeout.as_millis().min(u128::from(u64::MAX)) as u64;
+        self.inner
+            .idle_timeout_ms
+            .store(timeout_ms, Ordering::Release);
     }
 
     pub fn status(&self) -> EngineStatus {
@@ -487,7 +499,7 @@ impl SidecarManager {
         let should_sleep = {
             let activity = self.lock_activity();
             activity.active_generations == 0
-                && activity.last_used.elapsed() >= self.inner.idle_timeout
+                && activity.last_used.elapsed() >= self.idle_timeout()
         };
 
         if should_sleep {

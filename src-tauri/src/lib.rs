@@ -16,7 +16,7 @@ use error::CommandError;
 use generation::{ActiveJob, GenerateImageInput, GenerationGate, GenerationProgressEvent};
 use hardware::HardwareReport;
 use models::{ModelDownloadEvent, ModelDownloadGate, ModelPlan, ModelsError};
-use sidecar::{EngineStatus, SidecarManager, IDLE_TIMEOUT};
+use sidecar::{EngineStatus, SidecarManager};
 use tauri::{AppHandle, Emitter, Manager, State};
 use workspace::{
     normalize_endpoint_url, AdvancedSettings, Bin, DeleteGenerationInput, DeleteGenerationResult,
@@ -206,6 +206,26 @@ async fn get_advanced_settings(
 ) -> Result<AdvancedSettings, CommandError> {
     let workspace = workspace.inner().clone();
     run_workspace_task(move || workspace.advanced_settings()).await
+}
+
+#[tauri::command]
+async fn get_idle_unload_minutes(
+    workspace: State<'_, WorkspaceManager>,
+) -> Result<u32, CommandError> {
+    let workspace = workspace.inner().clone();
+    run_workspace_task(move || workspace.idle_unload_minutes()).await
+}
+
+#[tauri::command]
+async fn set_idle_unload_minutes(
+    minutes: u32,
+    workspace: State<'_, WorkspaceManager>,
+    sidecar: State<'_, SidecarManager>,
+) -> Result<u32, CommandError> {
+    let workspace = workspace.inner().clone();
+    let saved = run_workspace_task(move || workspace.set_idle_unload_minutes(minutes)).await?;
+    sidecar.set_idle_timeout(Duration::from_secs(u64::from(saved) * 60));
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -902,10 +922,14 @@ pub fn run() {
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
             let models_dir = app.path().app_data_dir()?.join("models");
-            app.manage(WorkspaceManager::new(
+            let workspace_manager = WorkspaceManager::new(
                 config_dir.join("settings.json"),
                 models_dir,
-            ));
+            );
+            let idle_minutes = workspace_manager
+                .idle_unload_minutes()
+                .unwrap_or(workspace::DEFAULT_IDLE_UNLOAD_MINUTES);
+            app.manage(workspace_manager);
             app.manage(ModelDownloadGate::default());
 
             let (log_path, work_dir) = prepare_engine_runtime(app.handle());
@@ -913,7 +937,7 @@ pub fn run() {
                 resolve_engine_binary(app.handle()),
                 log_path,
                 work_dir,
-                IDLE_TIMEOUT,
+                Duration::from_secs(u64::from(idle_minutes) * 60),
             );
             app.manage(sidecar.clone());
             app.manage(GenerationGate::default());
@@ -936,6 +960,8 @@ pub fn run() {
             switch_workspace,
             get_advanced_settings,
             update_advanced_settings,
+            get_idle_unload_minutes,
+            set_idle_unload_minutes,
             test_endpoint,
             list_bins,
             create_bin,

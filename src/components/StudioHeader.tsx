@@ -8,7 +8,10 @@ interface EnginePill {
   pulse: boolean;
 }
 
-function engineLabel(status: EngineStatus | null): EnginePill {
+function engineLabel(
+  status: EngineStatus | null,
+  idleUnloadMinutes: number,
+): EnginePill {
   if (status === null || !status.running) {
     return {
       label: "Sleeping",
@@ -37,10 +40,10 @@ function engineLabel(status: EngineStatus | null): EnginePill {
   }
 
   if (status.idleSeconds !== null && status.idleSeconds >= 60) {
+    const unit = idleUnloadMinutes === 1 ? "minute" : "minutes";
     return {
       label: "Idle",
-      description:
-        "The engine is loaded but hasn't been used for a minute. It sleeps after five minutes idle.",
+      description: `The engine is loaded but hasn't been used for a minute. It sleeps after ${idleUnloadMinutes} ${unit} idle.`,
       dot: "bg-amber-400",
       pulse: false,
     };
@@ -61,6 +64,7 @@ export function StudioHeader({
   engineStatus,
   engineBusy,
   externalEndpoint,
+  idleUnloadMinutes = 5,
   onNewBin,
   onToggleBuckets,
   onFreeVram,
@@ -72,6 +76,7 @@ export function StudioHeader({
   engineStatus: EngineStatus | null;
   engineBusy: boolean;
   externalEndpoint: boolean;
+  idleUnloadMinutes?: number;
   onNewBin: () => void;
   onToggleBuckets: () => void;
   onFreeVram: () => void;
@@ -85,7 +90,7 @@ export function StudioHeader({
         dot: "bg-sky-600",
         pulse: false,
       }
-    : engineLabel(engineStatus);
+    : engineLabel(engineStatus, idleUnloadMinutes);
   const engineRunning = !externalEndpoint && engineStatus?.running === true;
 
   return (

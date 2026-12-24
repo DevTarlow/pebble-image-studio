@@ -19,6 +19,13 @@ const THUMBNAIL_DIR: &str = ".thumbs";
 const THUMBNAIL_MAX_DIMENSION: u32 = 512;
 const MIN_VRAM_CAP_GIB: f64 = 2.0;
 const MAX_VRAM_CAP_GIB: f64 = 24.0;
+pub const DEFAULT_IDLE_UNLOAD_MINUTES: u32 = 5;
+pub const MIN_IDLE_UNLOAD_MINUTES: u32 = 1;
+pub const MAX_IDLE_UNLOAD_MINUTES: u32 = 60;
+
+fn default_idle_unload_minutes() -> u32 {
+    DEFAULT_IDLE_UNLOAD_MINUTES
+}
 
 const MIGRATION_V1: &str = r#"
 CREATE TABLE bins (
@@ -117,6 +124,8 @@ struct Settings {
     onboarding_completed: bool,
     #[serde(default)]
     advanced: AdvancedSettings,
+    #[serde(default = "default_idle_unload_minutes")]
+    idle_unload_minutes: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -644,6 +653,32 @@ impl WorkspaceManager {
         let mut state = self.lock()?;
         self.ensure_restored(&mut state);
         Ok(self.read_settings()?.advanced)
+    }
+
+    pub fn idle_unload_minutes(&self) -> Result<u32, WorkspaceError> {
+        let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
+        let value = self.read_settings()?.idle_unload_minutes;
+        if (MIN_IDLE_UNLOAD_MINUTES..=MAX_IDLE_UNLOAD_MINUTES).contains(&value) {
+            Ok(value)
+        } else {
+            Ok(DEFAULT_IDLE_UNLOAD_MINUTES)
+        }
+    }
+
+    pub fn set_idle_unload_minutes(&self, minutes: u32) -> Result<u32, WorkspaceError> {
+        if !(MIN_IDLE_UNLOAD_MINUTES..=MAX_IDLE_UNLOAD_MINUTES).contains(&minutes) {
+            return Err(WorkspaceError::InvalidInput(format!(
+                "Idle unload time must be between {MIN_IDLE_UNLOAD_MINUTES} and \
+                 {MAX_IDLE_UNLOAD_MINUTES} minutes."
+            )));
+        }
+        let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
+        let mut settings = self.read_settings()?;
+        settings.idle_unload_minutes = minutes;
+        self.write_settings(&settings)?;
+        Ok(minutes)
     }
 
     pub fn update_advanced_settings(
@@ -2728,5 +2763,22 @@ mod tests {
             manager.advanced_settings().expect("advanced defaults"),
             AdvancedSettings::default()
         );
+        assert_eq!(
+            manager.idle_unload_minutes().expect("idle default"),
+            DEFAULT_IDLE_UNLOAD_MINUTES
+        );
+    }
+
+    #[test]
+    fn idle_unload_minutes_round_trips_and_validates_bounds() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let settings_path = temporary.path().join("config").join("settings.json");
+        let manager = WorkspaceManager::new(settings_path, temporary.path().join("models"));
+
+        assert_eq!(manager.idle_unload_minutes().expect("default"), 5);
+        assert!(manager.set_idle_unload_minutes(0).is_err());
+        assert!(manager.set_idle_unload_minutes(61).is_err());
+        assert_eq!(manager.set_idle_unload_minutes(15).expect("save 15"), 15);
+        assert_eq!(manager.idle_unload_minutes().expect("reload 15"), 15);
     }
 }
