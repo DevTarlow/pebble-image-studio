@@ -22,12 +22,16 @@ export type ImageGenerationState =
     }
   | { status: "failed"; failure: CommandFailure };
 
-export function useImageGeneration() {
+export function useImageGeneration(options?: {
+  onFailure?: (failure: CommandFailure) => void;
+}) {
   const [state, setState] = useState<ImageGenerationState>({
     status: "idle",
   });
   const active = useRef(false);
   const userAborted = useRef(false);
+  const onFailureRef = useRef(options?.onFailure);
+  onFailureRef.current = options?.onFailure;
 
   async function generate(
     input: GenerateImageInput,
@@ -71,6 +75,7 @@ export function useImageGeneration() {
         status: "failed",
         failure,
       });
+      onFailureRef.current?.(failure);
       return null;
     } finally {
       active.current = false;

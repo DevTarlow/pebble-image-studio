@@ -126,6 +126,144 @@
     overflow: hidden;
     overscroll-behavior: contain;
   }
+
+  /* Native <progress> styling for generation steps */
+  progress.generation-progress {
+    appearance: none;
+    border: 0 solid;
+    overflow: clip;
+    border-radius: 9999px;
+    inline-size: 100%;
+    block-size: 0.5rem;
+    background: var(--progress-bar-track);
+    container-type: inline-size;
+    --progress-bar-radius: 9999px;
+    --progress-bar-indeterminate-size: 35%;
+    --progress-bar-indeterminate-animation-duration: 1.5s;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    progress.generation-progress {
+      --progress-bar-indeterminate-animation-duration: 10s;
+    }
+  }
+
+  progress.generation-progress:dir(rtl) {
+    --progress-bar-indeterminate-animation: progress-bar-indeterminate
+      var(--progress-bar-indeterminate-animation-duration) infinite linear
+      reverse;
+  }
+
+  progress.generation-progress:indeterminate {
+    --progress-bar-animation: var(
+      --progress-bar-indeterminate-animation,
+      progress-bar-indeterminate
+        var(--progress-bar-indeterminate-animation-duration) infinite linear
+    );
+  }
+
+  progress.generation-progress::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  progress.generation-progress::-webkit-progress-value {
+    background: var(--progress-bar-fill);
+    border-radius: var(--progress-bar-radius);
+    transition: inline-size 0.3s ease, background-color 0.3s ease;
+    animation: var(--progress-bar-animation, revert-rule);
+  }
+
+  progress.generation-progress::-moz-progress-bar {
+    background: var(--progress-bar-fill);
+    border-radius: var(--progress-bar-radius);
+    transition: inline-size 0.3s ease, background-color 0.3s ease;
+    animation: var(--progress-bar-animation, revert-rule);
+  }
+
+  /* Step-specific color themes adapting to light and dark mode */
+  .gen-step-starting {
+    --step-bg: light-dark(#eef2ff, #1e2336);
+    --step-border: light-dark(#c7d2fe, #384166);
+    --step-title: light-dark(#312e81, #e0e7ff);
+    --step-text: light-dark(#4338ca, #a5b4fc);
+    --step-badge-bg: light-dark(#e0e7ff, #2c3554);
+    --progress-bar-track: light-dark(rgb(67 56 202 / 0.14), rgb(165 180 252 / 0.2));
+    --progress-bar-fill: light-dark(#4f46e5, #818cf8);
+  }
+
+  .gen-step-queued {
+    --step-bg: light-dark(#f1f5f9, #1f252e);
+    --step-border: light-dark(#cbd5e1, #384152);
+    --step-title: light-dark(#1e293b, #f1f5f9);
+    --step-text: light-dark(#475569, #cbd5e1);
+    --step-badge-bg: light-dark(#e2e8f0, #2e3744);
+    --progress-bar-track: light-dark(rgb(71 85 105 / 0.14), rgb(203 213 225 / 0.2));
+    --progress-bar-fill: light-dark(#64748b, #94a3b8);
+  }
+
+  .gen-step-conditioning {
+    --step-bg: light-dark(#f0f9ff, #172736);
+    --step-border: light-dark(#bae6fd, #264863);
+    --step-title: light-dark(#0c4a6e, #e0f2fe);
+    --step-text: light-dark(#0369a1, #7dd3fc);
+    --step-badge-bg: light-dark(#e0f2fe, #1f3950);
+    --progress-bar-track: light-dark(rgb(3 105 161 / 0.14), rgb(125 211 252 / 0.2));
+    --progress-bar-fill: light-dark(#0284c7, #38bdf8);
+  }
+
+  .gen-step-sampling {
+    --step-bg: light-dark(#fffbeb, #2d2417);
+    --step-border: light-dark(#fde68a, #5c4623);
+    --step-title: light-dark(#78350f, #fef3c7);
+    --step-text: light-dark(#b45309, #fcd34d);
+    --step-badge-bg: light-dark(#fef3c7, #42331b);
+    --progress-bar-track: light-dark(rgb(180 83 9 / 0.14), rgb(252 211 77 / 0.2));
+    --progress-bar-fill: light-dark(#d97706, #f59e0b);
+  }
+
+  .gen-step-decoding {
+    --step-bg: light-dark(#f5f3ff, #261e38);
+    --step-border: light-dark(#ddd6fe, #473769);
+    --step-title: light-dark(#4c1d95, #ede9fe);
+    --step-text: light-dark(#6d28d9, #c4b5fd);
+    --step-badge-bg: light-dark(#ede9fe, #382c52);
+    --progress-bar-track: light-dark(rgb(109 40 217 / 0.14), rgb(196 181 253 / 0.2));
+    --progress-bar-fill: light-dark(#7c3aed, #a78bfa);
+  }
+
+  .gen-step-encoding {
+    --step-bg: light-dark(#ecfdf5, #162b24);
+    --step-border: light-dark(#a7f3d0, #255243);
+    --step-title: light-dark(#064e3b, #d1fae5);
+    --step-text: light-dark(#047857, #6ee7b7);
+    --step-badge-bg: light-dark(#d1fae5, #1e3e33);
+    --progress-bar-track: light-dark(rgb(4 120 87 / 0.14), rgb(110 231 183 / 0.2));
+    --progress-bar-fill: light-dark(#059669, #34d399);
+  }
+
+  .gen-step-stopping {
+    --step-bg: light-dark(#fff1f2, #331c21);
+    --step-border: light-dark(#fecdd3, #5f2c36);
+    --step-title: light-dark(#881337, #ffe4e6);
+    --step-text: light-dark(#be123c, #fda4af);
+    --step-badge-bg: light-dark(#ffe4e6, #4a242c);
+    --progress-bar-track: light-dark(rgb(190 18 60 / 0.14), rgb(253 164 175 / 0.2));
+    --progress-bar-fill: light-dark(#e11d48, #fb7185);
+  }
+}
+
+@keyframes progress-bar-indeterminate {
+  from,
+  to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto;
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
+  }
 }
 
 @layer utilities {

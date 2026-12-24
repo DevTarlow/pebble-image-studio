@@ -11,6 +11,7 @@ import type {
 import { BrushEditModal } from "./BrushEditModal";
 import { BucketBar } from "./BucketBar";
 import { Gallery } from "./Gallery";
+import { GenerationResultDialog } from "./GenerationResultDialog";
 import { InlineError } from "./InlineError";
 import { Lightbox } from "./Lightbox";
 import { Modal } from "./Modal";
@@ -170,6 +171,8 @@ function StudioWorkspace({
     setNewBinOpen,
     confirmUnload,
     setConfirmUnload,
+    generationResult,
+    setGenerationResult,
     generation,
     engine,
     advanced,
@@ -427,6 +430,18 @@ function StudioWorkspace({
             </div>
           </div>
         </Modal>
+      )}
+
+      {generationResult !== null && (
+        <GenerationResultDialog
+          result={generationResult}
+          workspacePath={workspace.path}
+          onViewImage={(target) => {
+            setGenerationResult(null);
+            setSelectedGeneration(target);
+          }}
+          onClose={() => setGenerationResult(null)}
+        />
       )}
     </div>
   );

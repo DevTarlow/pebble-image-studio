@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import type { GenerationResultNotice } from "../components/GenerationResultDialog";
 import { useAdvancedSettings } from "./useAdvancedSettings";
 import { useEngineStatus } from "./useEngineStatus";
 import { useImageGeneration } from "./useImageGeneration";
@@ -92,6 +93,8 @@ export function useStudioWorkspace({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newBinOpen, setNewBinOpen] = useState(false);
   const [confirmUnload, setConfirmUnload] = useState(false);
+  const [generationResult, setGenerationResult] =
+    useState<GenerationResultNotice | null>(null);
 
   function setPromptBarOpen(next: boolean, focusPrompt = false) {
     setPromptBarOpenState(next);
@@ -105,7 +108,11 @@ export function useStudioWorkspace({
     }
   }
 
-  const generation = useImageGeneration();
+  const generation = useImageGeneration({
+    onFailure: (failure) => {
+      setGenerationResult({ kind: "failure", failure });
+    },
+  });
   const engine = useEngineStatus();
   const advanced = useAdvancedSettings();
   const generating = generation.state.status === "generating";
@@ -345,6 +352,7 @@ export function useStudioWorkspace({
     if (result !== null) {
       setBrushSource(null);
       showResult(result);
+      setGenerationResult({ kind: "success", generation: result, count: 1 });
     }
     return result;
   }
@@ -368,6 +376,8 @@ export function useStudioWorkspace({
     const dimensions = aspectRatioById(aspectRatio);
     const baseSeed = parseSeed();
     const total = variationCount;
+    const created: Generation[] = [];
+    let stoppedWithFailure = false;
     batchCancelled.current = false;
 
     try {
@@ -390,9 +400,18 @@ export function useStudioWorkspace({
         };
         const result = await generation.generate(input);
         if (result === null) {
+          stoppedWithFailure = !batchCancelled.current;
           break;
         }
+        created.push(result);
         showResult(result);
+      }
+      if (created.length > 0 && !stoppedWithFailure && !batchCancelled.current) {
+        setGenerationResult({
+          kind: "success",
+          generation: created[created.length - 1]!,
+          count: created.length,
+        });
       }
     } finally {
       setBatchProgress(null);
@@ -482,6 +501,8 @@ export function useStudioWorkspace({
     setNewBinOpen,
     confirmUnload,
     setConfirmUnload,
+    generationResult,
+    setGenerationResult,
     generation,
     engine,
     advanced,
