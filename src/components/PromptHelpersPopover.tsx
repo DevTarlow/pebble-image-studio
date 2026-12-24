@@ -1,11 +1,16 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
+  loadPromptHistoryPrefs,
   promptHasPhrase,
+  promptHistoryKey,
   promptPhraseGroupsForMode,
   promptStartersForMode,
+  savePromptHistoryPrefs,
   togglePromptPhrase,
-  uniqueRecentPrompts,
+  visibleRecentPrompts,
+  type PromptHistoryPrefs,
+  type RecentPromptEntry,
 } from "../lib/promptHelpers";
 
 type HelperTabId = "details" | "starters" | "recent";
@@ -22,12 +27,16 @@ export function PromptHelpersPopover({
   onPromptChange: (value: string) => void;
   hasReference: boolean;
   isRgba: boolean;
-  recentPrompts: readonly string[];
+  recentPrompts: readonly RecentPromptEntry[];
   disabled: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<HelperTabId>("details");
   const [previousPrompt, setPreviousPrompt] = useState<string | null>(null);
+  const [historyPrefs, setHistoryPrefs] = useState<PromptHistoryPrefs>(() =>
+    loadPromptHistoryPrefs(),
+  );
+  const [confirmClearRecent, setConfirmClearRecent] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const tabRefs = useRef<Partial<Record<HelperTabId, HTMLButtonElement | null>>>(
@@ -36,8 +45,8 @@ export function PromptHelpersPopover({
   const baseId = useId();
 
   const dedupedRecent = useMemo(
-    () => uniqueRecentPrompts(recentPrompts, 10),
-    [recentPrompts],
+    () => visibleRecentPrompts(recentPrompts, historyPrefs, 10),
+    [recentPrompts, historyPrefs],
   );
   const phraseGroups = useMemo(
     () => promptPhraseGroupsForMode({ hasReference, isRgba }),
@@ -74,6 +83,7 @@ export function PromptHelpersPopover({
   useEffect(() => {
     if (!open) {
       setPreviousPrompt(null);
+      setConfirmClearRecent(false);
       return;
     }
 
@@ -104,9 +114,45 @@ export function PromptHelpersPopover({
 
   function selectTab(next: HelperTabId, focus = false) {
     setActiveTab(next);
+    setConfirmClearRecent(false);
     if (focus) {
       tabRefs.current[next]?.focus();
     }
+  }
+
+  function dismissRecent(item: string) {
+    const key = promptHistoryKey(item);
+    const matchingTimestamps = recentPrompts
+      .filter((entry) => promptHistoryKey(entry.prompt) === key)
+      .map((entry) => Date.parse(entry.createdAt))
+      .filter((value) => Number.isFinite(value));
+    const latest =
+      matchingTimestamps.length > 0
+        ? Math.max(...matchingTimestamps, Date.now())
+        : Date.now();
+    const next: PromptHistoryPrefs = {
+      clearedAt: historyPrefs.clearedAt,
+      dismissed: {
+        ...historyPrefs.dismissed,
+        [key]: latest,
+      },
+    };
+    setHistoryPrefs(next);
+    savePromptHistoryPrefs(next);
+  }
+
+  function clearAllRecent() {
+    const latestTimestamp = recentPrompts.reduce((max, entry) => {
+      const parsed = Date.parse(entry.createdAt);
+      return Number.isFinite(parsed) && parsed > max ? parsed : max;
+    }, Date.now());
+    const next: PromptHistoryPrefs = {
+      clearedAt: latestTimestamp,
+      dismissed: {},
+    };
+    setHistoryPrefs(next);
+    savePromptHistoryPrefs(next);
+    setConfirmClearRecent(false);
   }
 
   function handleTabKeyDown(
@@ -216,42 +262,53 @@ export function PromptHelpersPopover({
             </button>
           </div>
 
-          <div
-            role="tablist"
-            aria-label="Prompt helper categories"
-            className="mt-3 flex gap-4 overflow-x-auto border-b border-slate-200/80"
-          >
-            {tabs.map((tab, index) => {
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  ref={(node) => {
-                    tabRefs.current[tab.id] = node;
-                  }}
-                  id={`${baseId}-tab-${tab.id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  tabIndex={selected ? 0 : -1}
-                  onClick={() => selectTab(tab.id)}
-                  onKeyDown={(event) => handleTabKeyDown(event, index)}
-                  className={`relative shrink-0 whitespace-nowrap pb-2 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
-                    selected
-                      ? "text-amber-900"
-                      : "text-slate-500 hover:text-slate-900"
-                  }`}
-                >
-                  {tab.label}
-                  {selected && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-x-0 bottom-0 border-b-2 border-amber-700"
-                    />
-                  )}
-                </button>
-              );
-            })}
+          <div className="mt-3 flex items-center gap-2 border-b border-slate-200/80">
+            <div
+              role="tablist"
+              aria-label="Prompt helper categories"
+              className="flex min-w-0 flex-1 gap-4 overflow-x-auto"
+            >
+              {tabs.map((tab, index) => {
+                const selected = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    ref={(node) => {
+                      tabRefs.current[tab.id] = node;
+                    }}
+                    id={`${baseId}-tab-${tab.id}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => selectTab(tab.id)}
+                    onKeyDown={(event) => handleTabKeyDown(event, index)}
+                    className={`relative shrink-0 whitespace-nowrap pb-2 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+                      selected
+                        ? "text-amber-900"
+                        : "text-slate-500 hover:text-slate-900"
+                    }`}
+                  >
+                    {tab.label}
+                    {selected && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-x-0 bottom-0 border-b-2 border-amber-700"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            {activeTab === "recent" && dedupedRecent.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setConfirmClearRecent((current) => !current)}
+                className="mb-1.5 shrink-0 rounded-full px-2 py-0.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 hover:text-red-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+              >
+                Clear
+              </button>
+            )}
           </div>
 
           {previousPrompt !== null && (
@@ -359,18 +416,71 @@ export function PromptHelpersPopover({
               role="tabpanel"
               aria-labelledby={`${baseId}-tab-recent`}
               hidden={activeTab !== "recent"}
-              className="mt-3 max-h-72 space-y-1.5 overflow-y-auto pr-1"
+              className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1.5 pt-1"
             >
-              {dedupedRecent.map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  onClick={() => applyStarter(item)}
-                  className="block w-full rounded-2xl border border-slate-200/80 bg-white/70 px-3 py-2 text-left text-xs leading-4 text-slate-700 transition-colors hover:border-amber-400/80 hover:bg-white hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
-                >
-                  <span className="line-clamp-2">{item}</span>
-                </button>
-              ))}
+              {confirmClearRecent && (
+                <div className="rounded-2xl border border-red-200/80 bg-red-50/80 p-3">
+                  <p className="text-xs font-medium text-red-900">
+                    Clear all recent prompts?
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-4 text-red-800/80">
+                    This clears your recent history list. Your gallery images stay safe.
+                  </p>
+                  <div className="mt-2.5 flex justify-end gap-2">
+                    <button
+                      type="button"
+                      autoFocus
+                      onClick={() => setConfirmClearRecent(false)}
+                      className="rounded-full border border-slate-300/80 bg-white/80 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearAllRecent}
+                      className="rounded-full bg-red-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                    >
+                      Clear all
+                    </button>
+                  </div>
+                </div>
+              )}
+              {dedupedRecent.map((item) => {
+                const snippet = item.length > 40 ? `${item.slice(0, 40)}…` : item;
+                return (
+                  <div key={item} className="group relative pr-1.5 pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => applyStarter(item)}
+                      className="block w-full rounded-2xl border border-slate-200/80 bg-white/70 px-3 py-2 text-left text-xs leading-4 text-slate-700 transition-colors hover:border-amber-400/80 hover:bg-white hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                    >
+                      <span className="line-clamp-2">{item}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        dismissRecent(item);
+                      }}
+                      aria-label={`Remove "${snippet}" from recent prompts`}
+                      title="Remove from recent history"
+                      className="absolute right-0 top-0 flex size-5 items-center justify-center rounded-full bg-red-600 text-white shadow-sm opacity-0 transition-opacity hover:bg-red-700 focus:outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-red-500 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+                    >
+                      <svg
+                        viewBox="0 0 12 12"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        aria-hidden="true"
+                        className="size-2.5"
+                      >
+                        <path d="M3 3l6 6M9 3l-6 6" />
+                      </svg>
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>

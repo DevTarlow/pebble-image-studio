@@ -339,6 +339,107 @@ export function togglePromptPhrase(prompt: string, phrase: string): string {
   return needsSeparator ? `${trimmed}, ${phrase}` : `${trimmed} ${phrase}`;
 }
 
+export interface RecentPromptEntry {
+  prompt: string;
+  createdAt: string;
+}
+
+export interface PromptHistoryPrefs {
+  clearedAt: number | null;
+  dismissed: Record<string, number>;
+}
+
+const PROMPT_HISTORY_STORAGE_KEY = "pebble:prompt-history";
+
+export function emptyPromptHistoryPrefs(): PromptHistoryPrefs {
+  return { clearedAt: null, dismissed: {} };
+}
+
+export function loadPromptHistoryPrefs(): PromptHistoryPrefs {
+  try {
+    const raw = window.localStorage.getItem(PROMPT_HISTORY_STORAGE_KEY);
+    if (raw === null) {
+      return emptyPromptHistoryPrefs();
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) {
+      return emptyPromptHistoryPrefs();
+    }
+    const obj = parsed as Record<string, unknown>;
+    const clearedAt =
+      typeof obj.clearedAt === "number" && Number.isFinite(obj.clearedAt)
+        ? obj.clearedAt
+        : null;
+    const dismissed: Record<string, number> = {};
+    if (typeof obj.dismissed === "object" && obj.dismissed !== null) {
+      for (const [key, value] of Object.entries(obj.dismissed)) {
+        if (typeof value === "number" && Number.isFinite(value)) {
+          dismissed[key] = value;
+        }
+      }
+    }
+    return { clearedAt, dismissed };
+  } catch {
+    return emptyPromptHistoryPrefs();
+  }
+}
+
+export function savePromptHistoryPrefs(prefs: PromptHistoryPrefs): void {
+  try {
+    window.localStorage.setItem(
+      PROMPT_HISTORY_STORAGE_KEY,
+      JSON.stringify(prefs),
+    );
+  } catch {
+    // Storage can be unavailable; in-memory state still updates.
+  }
+}
+
+export function promptHistoryKey(prompt: string): string {
+  return prompt.trim().toLowerCase();
+}
+
+function parseTimestamp(value: string): number {
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+export function visibleRecentPrompts(
+  entries: readonly RecentPromptEntry[],
+  prefs: PromptHistoryPrefs,
+  limit = 10,
+): string[] {
+  const newestByKey = new Map<string, { prompt: string; timestamp: number }>();
+
+  for (const entry of entries) {
+    const trimmed = entry.prompt.trim();
+    if (trimmed.length === 0) {
+      continue;
+    }
+    const key = promptHistoryKey(trimmed);
+    const timestamp = parseTimestamp(entry.createdAt);
+    const existing = newestByKey.get(key);
+    if (existing === undefined || timestamp > existing.timestamp) {
+      newestByKey.set(key, { prompt: trimmed, timestamp });
+    }
+  }
+
+  return [...newestByKey.entries()]
+    .filter(([key, value]) => {
+      if (prefs.clearedAt !== null && value.timestamp <= prefs.clearedAt) {
+        return false;
+      }
+      const dismissedAt = prefs.dismissed[key];
+      if (dismissedAt !== undefined && value.timestamp <= dismissedAt) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => b[1].timestamp - a[1].timestamp)
+    .slice(0, limit)
+    .map(([, value]) => value.prompt);
+}
+
 export function uniqueRecentPrompts(
   prompts: readonly string[],
   limit = 10,

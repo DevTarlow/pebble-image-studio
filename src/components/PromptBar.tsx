@@ -22,6 +22,7 @@ import {
   savePastedReference,
   type SavedLora,
 } from "../lib/workspace";
+import type { RecentPromptEntry } from "../lib/promptHelpers";
 import { GenerationStatus } from "./GenerationStatus";
 import { PromptHelpersPopover } from "./PromptHelpersPopover";
 
@@ -143,7 +144,7 @@ export function PromptBar({
   activeBinName: string | null;
   prompt: string;
   onPromptChange: (value: string) => void;
-  recentPrompts: readonly string[];
+  recentPrompts: readonly RecentPromptEntry[];
   references: string[];
   maxReferences: number;
   referenceNotice: string | null;
