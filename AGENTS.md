@@ -26,7 +26,7 @@ It wraps a bundled `stable-diffusion.cpp` (`sd-server` CUDA) sidecar tuned for *
 
 3. **Sidecar Lifecycle**
    - Start `sd-server` lazily on first generation and keep it warm between runs.
-   - Auto-terminate `sd-server` after **5 minutes of idle** to release memory.
+   - Auto-terminate `sd-server` after idle (default **5 minutes**, user-configurable 1–60 minutes in Settings) to release memory.
    - Always wire the header **“Free VRAM”** pill to `unload_model()` for immediate teardown.
    - Always kill the `sd-server` child process on Tauri app exit (`RunEvent::Exit`). Never leave orphaned GPU processes.
    - Run a load-and-generate smoke test before onboarding completes. A machine that cannot load the pack and produce a small valid PNG must not be marked ready.
@@ -34,7 +34,7 @@ It wraps a bundled `stable-diffusion.cpp` (`sd-server` CUDA) sidecar tuned for *
 
 4. **Storage Separation**
    - **Models Folder:** Defaults to OS app-data (`app_data_dir/models`), user-configurable during onboarding. All model URLs, filenames, sizes, and SHA-256 hashes live in one `models.json` manifest.
-   - **Workspace Folder:** User-selected folder containing real `.png` files (preserving RGBA alpha when Transparent PNG is enabled) and a local `studio.db` (SQLite via `rusqlite` bundled). Never trap user images inside opaque app-data blobs.
+   - **Workspace Folder:** User-selected folder containing real `.png` files (preserving RGBA alpha when Transparent PNG is enabled) and a local `studio.db` (SQLite via `rusqlite` bundled). Deleting images moves PNGs to the OS Trash / Recycle Bin via `trash` (falling back to permanent removal only if Trash is unavailable; tests remain isolated in temp dirs). Never trap user images inside opaque app-data blobs.
    - Never delete old model files automatically when the supported pack changes. Tell users which files are no longer used and leave the cleanup decision to them.
 
 5. **Progressive Disclosure UI**
@@ -53,9 +53,12 @@ It wraps a bundled `stable-diffusion.cpp` (`sd-server` CUDA) sidecar tuned for *
 ## Repo Layout
 ```text
 pebble-image-studio/
+├── .github/workflows/    # ci.yml (frontend build/tests + Rust check/test/clippy)
+├── public/               # theme-init.js (CSP-safe pre-paint theme sync)
 ├── src/                  # Vite + React + TypeScript + Tailwind frontend
 │   ├── components/       # Gallery, PromptBar, BrushModal, Onboarding, Settings
-│   ├── lib/              # Tauri invoke wrappers & types
+│   ├── hooks/            # Workspace, generation, engine, model, presence hooks
+│   ├── lib/              # Tauri invoke wrappers, types, helpers & Vitest tests
 │   └── App.tsx
 ├── src-tauri/            # Rust backend
 │   ├── src/
@@ -65,11 +68,13 @@ pebble-image-studio/
 │   │   ├── sidecar.rs    # sd-server spawn, HTTP client, idle timer, teardown
 │   │   ├── generation.rs # Generation path, smoke test, provider request
 │   │   ├── benchmark.rs  # Developer-only hardware benchmark harness
-│   │   ├── workspace.rs  # SQLite (studio.db) + PNG file I/O
+│   │   ├── workspace.rs  # SQLite (studio.db), settings/window state + PNG/Trash I/O
 │   │   └── main.rs / lib.rs
 │   ├── src/bin/pebble-bench.rs
 │   ├── models.json       # The pinned Q4 Turbo pack
-│   └── tauri.conf.json
+│   ├── tauri.conf.json
+│   ├── tauri.linux.conf.json   # Linux AppImage + deb targets
+│   └── tauri.windows.conf.json # Windows NSIS + MSI targets
 ├── README.md             # User-facing docs, kept current with the build
 └── AGENTS.md
 ```
@@ -83,6 +88,7 @@ Verification before finishing any task:
 
 ```bash
 npm run build
+npm test
 cargo check --manifest-path src-tauri/Cargo.toml
 cargo test --manifest-path src-tauri/Cargo.toml
 ```

@@ -123,7 +123,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets
 ```
 
-Clean builds and tests only get you part of the way. Before a release, the 12 GB / 32 GB pack still needs a run on real hardware with `pebble-bench` and the full feature and stability checklist.
+GitHub Actions (`.github/workflows/ci.yml`) runs these checks automatically on pushes to `main` and pull requests. Clean builds and tests only get you part of the way. Before a release, the 12 GB / 32 GB pack still needs a run on real hardware with `pebble-bench` and the full feature and stability checklist.
 
 To build release installers, stage the matching OS engine binaries in `src-tauri/engine/` first and run:
 
