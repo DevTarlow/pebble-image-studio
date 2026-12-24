@@ -42,6 +42,7 @@ export function Lightbox({
   onClose,
   onReusePrompt,
   onReusePromptAndSeed,
+  onGenerateAgain,
   onUseReference,
   onBrushEdit,
   onChanged,
@@ -60,6 +61,7 @@ export function Lightbox({
   onClose: () => void;
   onReusePrompt: (generation: Generation) => void;
   onReusePromptAndSeed?: (generation: Generation) => void;
+  onGenerateAgain?: (generation: Generation) => void;
   onUseReference: (generation: Generation) => void;
   onBrushEdit: (generation: Generation) => void;
   onChanged: () => void;
@@ -87,6 +89,16 @@ export function Lightbox({
   const copyTimer = useRef<number | null>(null);
   const fieldTimer = useRef<number | null>(null);
   const moveTimer = useRef<number | null>(null);
+  const compareDragging = useRef(false);
+
+  function updateCompareFromPointer(event: React.PointerEvent<HTMLDivElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) {
+      return;
+    }
+    const pct = ((event.clientX - rect.left) / rect.width) * 100;
+    setComparePos(Math.round(Math.min(100, Math.max(0, pct))));
+  }
 
   useEffect(() => {
     setMoveTarget(
@@ -406,12 +418,33 @@ export function Lightbox({
             </p>
           ) : compareActive && parentGen !== null ? (
             <div className="relative flex flex-col items-center gap-3">
-              <div className="relative overflow-hidden rounded-xl shadow-[0_18px_45px_-20px_rgba(30,22,12,0.55)]">
+              <div
+                onPointerDown={(event) => {
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  compareDragging.current = true;
+                  updateCompareFromPointer(event);
+                }}
+                onPointerMove={(event) => {
+                  if (!compareDragging.current) {
+                    return;
+                  }
+                  updateCompareFromPointer(event);
+                }}
+                onPointerUp={() => {
+                  compareDragging.current = false;
+                }}
+                onPointerCancel={() => {
+                  compareDragging.current = false;
+                }}
+                title="Drag left or right to compare before and after"
+                className="relative cursor-ew-resize select-none overflow-hidden rounded-xl shadow-[0_18px_45px_-20px_rgba(30,22,12,0.55)] touch-none"
+              >
                 <img
                   src={convertFileSrc(joinPath(workspacePath, generation.filename))}
                   alt={generation.prompt}
                   width={generation.width}
                   height={generation.height}
+                  draggable={false}
                   className="block max-h-[62vh] w-auto max-w-full object-contain"
                 />
                 <div
@@ -423,6 +456,7 @@ export function Lightbox({
                     alt="Original before edit"
                     width={parentGen.width}
                     height={parentGen.height}
+                    draggable={false}
                     className="block h-full w-full object-contain"
                   />
                 </div>
@@ -430,7 +464,11 @@ export function Lightbox({
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow-[0_0_6px_rgba(0,0,0,0.6)]"
                   style={{ left: `${comparePos}%` }}
-                />
+                >
+                  <span className="absolute left-1/2 top-1/2 flex size-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-slate-300 bg-white text-[10px] font-bold text-slate-700 shadow-sm">
+                    ↔
+                  </span>
+                </div>
               </div>
               <label className="flex items-center gap-2 rounded-full border border-slate-300/80 bg-white/95 px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-sm">
                 <span>Before</span>
@@ -648,6 +686,21 @@ export function Lightbox({
             >
               Brush Edit
             </button>
+            {onGenerateAgain !== undefined && (
+              <button
+                type="button"
+                disabled={actionsDisabled}
+                onClick={() => onGenerateAgain(generation)}
+                title={
+                  actionsDisabled
+                    ? "Wait for the current generation to finish."
+                    : "Run this prompt again with a new random seed"
+                }
+                className={`col-span-2 ${SMALL_SECONDARY}`}
+              >
+                Generate again
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void copyImage()}
@@ -738,11 +791,11 @@ export function Lightbox({
               {confirmDelete ? (
                 <div className="surface-enter rounded-2xl border border-red-200/80 bg-red-50/70 p-3">
                   <p className="text-xs font-medium text-red-900">
-                    Delete this image permanently?
+                    Move this image to Trash?
                   </p>
                   <p className="mt-1 text-xs leading-4 text-red-800/80">
-                    The record and its PNG file will be removed from the
-                    workspace. This can&rsquo;t be undone.
+                    It will be removed from Pebble and its PNG moved to your
+                    Trash / Recycle Bin.
                   </p>
                   <div className="mt-3 flex gap-2">
                     <button
@@ -760,7 +813,7 @@ export function Lightbox({
                       onClick={() => void removeImage()}
                       className="inline-flex flex-1 items-center justify-center rounded-full bg-red-700 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 disabled:opacity-60"
                     >
-                      {busy === "delete" ? "Deleting…" : "Delete forever"}
+                      {busy === "delete" ? "Removing…" : "Move to Trash"}
                     </button>
                   </div>
                 </div>

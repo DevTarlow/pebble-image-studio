@@ -475,7 +475,7 @@ export function PromptBar({
         aria-hidden={open || undefined}
         tabIndex={open ? -1 : 0}
         data-visible={!open}
-        title="Write a prompt"
+        title="Write a prompt (Ctrl+K or /)"
         className="prompt-fab btn-press fixed bottom-4 left-4 z-20 flex size-12 items-center justify-center rounded-full border border-slate-300/80 bg-white/95 text-slate-700 shadow-[0_10px_30px_-12px_rgba(62,51,38,0.5)] hover:border-amber-500 hover:text-slate-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 sm:bottom-5 sm:left-6"
       >
         <svg
@@ -904,6 +904,15 @@ export function PromptBar({
                 >
                   <span aria-hidden="true" className="text-amber-600">→</span>
                   <span className="truncate">{activeBinName}</span>
+                </span>
+              )}
+
+              {variationCount > 1 && seedInput.trim().length > 0 && (
+                <span
+                  title="Each variation increments the seed by 1"
+                  className="surface-enter inline-flex h-9 items-center rounded-full bg-slate-100/80 px-2.5 text-[11px] font-medium tabular-nums text-slate-600"
+                >
+                  Seeds {seedInput}–{Number(seedInput) + variationCount - 1}
                 </span>
               )}
 

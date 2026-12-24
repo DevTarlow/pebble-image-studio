@@ -12,6 +12,7 @@ import type { GenerateImageInput } from "../lib/generation";
 import type { HardwareProfile } from "../lib/hardware";
 import type { AdvancedSettings } from "../lib/advanced";
 import {
+  ASPECT_RATIOS,
   aspectRatioById,
   aspectRatioForSize,
   isSupportedImagePath,
@@ -30,6 +31,56 @@ import {
 } from "../lib/workspace";
 
 const PROMPT_BAR_STORAGE_KEY = "pebble:promptbar-open";
+const DRAFT_STORAGE_KEY = "pebble:draft";
+
+interface PromptDraft {
+  prompt: string;
+  aspectRatio: AspectRatioId;
+  isRgba: boolean;
+  seedInput: string;
+  variationCount: 1 | 2 | 4;
+}
+
+const DEFAULT_DRAFT: PromptDraft = {
+  prompt: "",
+  aspectRatio: "1:1",
+  isRgba: false,
+  seedInput: "",
+  variationCount: 1,
+};
+
+function loadPromptDraft(): PromptDraft {
+  try {
+    const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) {
+      return DEFAULT_DRAFT;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) {
+      return DEFAULT_DRAFT;
+    }
+    const data = parsed as Record<string, unknown>;
+    const validRatio = ASPECT_RATIOS.some((r) => r.id === data.aspectRatio)
+      ? (data.aspectRatio as AspectRatioId)
+      : "1:1";
+    const validCount =
+      data.variationCount === 2 || data.variationCount === 4
+        ? data.variationCount
+        : 1;
+    return {
+      prompt: typeof data.prompt === "string" ? data.prompt : "",
+      aspectRatio: validRatio,
+      isRgba: data.isRgba === true,
+      seedInput:
+        typeof data.seedInput === "string"
+          ? data.seedInput.replace(/\D/g, "")
+          : "",
+      variationCount: validCount,
+    };
+  } catch {
+    return DEFAULT_DRAFT;
+  }
+}
 
 function loadPromptBarOpen(): boolean {
   try {
@@ -67,11 +118,36 @@ export function useStudioWorkspace({
   const previousBin = useRef<number | null>(null);
   const galleryScroll = useRef<HTMLElement>(null);
 
-  const [prompt, setPrompt] = useState("");
-  const [aspectRatio, setAspectRatio] = useState<AspectRatioId>("1:1");
-  const [isRgba, setIsRgba] = useState(false);
-  const [seedInput, setSeedInput] = useState("");
-  const [variationCount, setVariationCount] = useState<1 | 2 | 4>(1);
+  const initialDraftRef = useRef<PromptDraft | null>(null);
+  if (initialDraftRef.current === null) {
+    initialDraftRef.current = loadPromptDraft();
+  }
+  const initialDraft = initialDraftRef.current;
+
+  const [prompt, setPrompt] = useState(initialDraft.prompt);
+  const [aspectRatio, setAspectRatio] = useState<AspectRatioId>(
+    initialDraft.aspectRatio,
+  );
+  const [isRgba, setIsRgba] = useState(initialDraft.isRgba);
+  const [seedInput, setSeedInput] = useState(initialDraft.seedInput);
+  const [variationCount, setVariationCount] = useState<1 | 2 | 4>(
+    initialDraft.variationCount,
+  );
+
+  useEffect(() => {
+    try {
+      const payload: PromptDraft = {
+        prompt,
+        aspectRatio,
+        isRgba,
+        seedInput,
+        variationCount,
+      };
+      window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Storage may be unavailable; in-memory draft still works.
+    }
+  }, [prompt, aspectRatio, isRgba, seedInput, variationCount]);
   const [references, setReferences] = useState<string[]>([]);
   const [referenceNotice, setReferenceNotice] = useState<string | null>(null);
   const [loras, setLoras] = useState<LoraAttachment[]>([]);
@@ -447,6 +523,51 @@ export function useStudioWorkspace({
     }
   }
 
+  async function generateAgain(target: Generation) {
+    if (generating) {
+      return;
+    }
+    const nextRatio = aspectRatioForSize(target.width, target.height);
+    if (nextRatio !== null) {
+      setAspectRatio(nextRatio);
+    }
+    setPrompt(target.prompt);
+    setIsRgba(target.isRgba);
+    setSeedInput("");
+    const nextLoras =
+      target.loras.length > 0 && !endpointActive
+        ? target.loras.map((lora) => ({ path: lora.path, weight: lora.weight }))
+        : loras;
+    if (target.loras.length > 0 && !endpointActive) {
+      setLoras(nextLoras);
+    }
+    setSelectedGeneration(null);
+    setGenerationResult(null);
+    setPromptBarOpen(true);
+    generation.clearFailure();
+
+    const result = await generation.generate({
+      prompt: target.prompt.trim(),
+      width: target.width,
+      height: target.height,
+      seed: null,
+      isRgba: target.isRgba,
+      binId: activeBinId,
+      referencePaths: references,
+      loras: nextLoras,
+    });
+    if (result !== null) {
+      showResult(result);
+      setGenerationResult({
+        kind: "success",
+        generation: result,
+        count: 1,
+        ids: [result.id],
+        generations: [result],
+      });
+    }
+  }
+
   async function stopGeneration() {
     batchCancelled.current = true;
     await generation.cancel();
@@ -549,6 +670,7 @@ export function useStudioWorkspace({
     showResult,
     generateFromBrush,
     generateFromPrompt,
+    generateAgain,
     stopGeneration,
     unloadNow,
     requestFreeVram,

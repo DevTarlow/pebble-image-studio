@@ -925,9 +925,80 @@ fn prepare_engine_runtime(app: &AppHandle) -> (Option<PathBuf>, Option<PathBuf>)
     (Some(runtime_dir.join("sd-server.log")), Some(runtime_dir))
 }
 
+fn restore_window_state(app: &AppHandle, saved: &workspace::WindowState) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    if saved.width >= 880 && saved.height >= 620 {
+        let _ = window.set_size(tauri::LogicalSize::new(
+            f64::from(saved.width),
+            f64::from(saved.height),
+        ));
+    }
+    if let (Some(x), Some(y)) = (saved.x, saved.y) {
+        let on_monitor = window
+            .available_monitors()
+            .ok()
+            .map(|monitors| {
+                monitors.iter().any(|monitor| {
+                    let pos = monitor.position();
+                    let size = monitor.size();
+                    let right = pos.x + size.width as i32;
+                    let bottom = pos.y + size.height as i32;
+                    x >= pos.x - 100 && x < right - 80 && y >= pos.y - 40 && y < bottom - 80
+                })
+            })
+            .unwrap_or(false);
+        if on_monitor {
+            let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+    }
+    if saved.maximized {
+        let _ = window.maximize();
+    }
+}
+
+fn save_window_state(window: &tauri::Window) {
+    let Some(workspace_manager) = window.app_handle().try_state::<WorkspaceManager>() else {
+        return;
+    };
+    let maximized = window.is_maximized().unwrap_or(false);
+    let mut state = workspace_manager
+        .window_state()
+        .ok()
+        .flatten()
+        .unwrap_or(workspace::WindowState {
+            width: 1100,
+            height: 760,
+            x: None,
+            y: None,
+            maximized: false,
+        });
+    state.maximized = maximized;
+    if !maximized {
+        if let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) {
+            let logical = size.to_logical::<u32>(scale);
+            if logical.width >= 880 && logical.height >= 620 {
+                state.width = logical.width;
+                state.height = logical.height;
+            }
+        }
+        if let Ok(pos) = window.outer_position() {
+            state.x = Some(pos.x);
+            state.y = Some(pos.y);
+        }
+    }
+    let _ = workspace_manager.set_window_state(state);
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                save_window_state(window);
+            }
+        })
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
             let models_dir = app.path().app_data_dir()?.join("models");
@@ -938,6 +1009,9 @@ pub fn run() {
             let idle_minutes = workspace_manager
                 .idle_unload_minutes()
                 .unwrap_or(workspace::DEFAULT_IDLE_UNLOAD_MINUTES);
+            if let Ok(Some(saved_window)) = workspace_manager.window_state() {
+                restore_window_state(app.handle(), &saved_window);
+            }
             app.manage(workspace_manager);
             app.manage(ModelDownloadGate::default());
 

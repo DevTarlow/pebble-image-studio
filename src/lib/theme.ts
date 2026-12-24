@@ -22,6 +22,9 @@ export function applyThemePreference(preference: ThemePreference): void {
   if (meta !== null) {
     meta.content = content;
   }
+  if (typeof document !== "undefined") {
+    document.documentElement.style.backgroundColor = "";
+  }
   try {
     if (preference === "system") {
       window.localStorage.removeItem(THEME_STORAGE_KEY);

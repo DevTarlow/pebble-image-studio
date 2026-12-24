@@ -34,6 +34,7 @@ export function GenerationResultDialog({
   workspacePath,
   bins,
   onViewImage,
+  onGenerateAgain,
   onUpdated,
   onChanged,
   onClose,
@@ -42,6 +43,7 @@ export function GenerationResultDialog({
   workspacePath: string;
   bins: Bin[];
   onViewImage: (generation: Generation) => void;
+  onGenerateAgain?: (generation: Generation) => void;
   onUpdated: (updated: Generation) => void;
   onChanged: () => void;
   onClose: () => void;
@@ -51,6 +53,7 @@ export function GenerationResultDialog({
       ? String(result.generation.binId)
       : "unfiled";
   const resultId = result.kind === "success" ? result.generation.id : null;
+  const [selectedVarId, setSelectedVarId] = useState<number | null>(resultId);
   const [bucketValue, setBucketValue] = useState(initialBin);
   const [moving, setMoving] = useState(false);
   const [moveNotice, setMoveNotice] = useState<string | null>(null);
@@ -64,11 +67,21 @@ export function GenerationResultDialog({
   }, [initialBin, resultId]);
 
   useEffect(() => {
+    setSelectedVarId(resultId);
+  }, [resultId]);
+
+  const activeResultGen =
+    result.kind === "success"
+      ? (result.generations?.find((entry) => entry.id === selectedVarId) ??
+          result.generation)
+      : null;
+
+  useEffect(() => {
     setMoveNotice(null);
     setMoveFailure(null);
     const img = imgRef.current;
     setImageLoaded(Boolean(img?.complete && img.naturalWidth > 0));
-  }, [resultId]);
+  }, [activeResultGen?.id]);
 
   useEffect(() => {
     return () => {
@@ -150,7 +163,9 @@ export function GenerationResultDialog({
     );
   }
 
-  const { generation, count, ids } = result;
+  const { count, ids } = result;
+  const generation = activeResultGen ?? result.generation;
+  const variations = result.generations ?? [];
   const imageSrc = convertFileSrc(joinPath(workspacePath, generation.filename));
   const title = result.stoppedEarly && result.totalRequested !== undefined
     ? `Stopped · ${count} of ${result.totalRequested} saved`
@@ -236,6 +251,37 @@ export function GenerationResultDialog({
             className="img-fade max-h-56 w-auto rounded-xl object-contain shadow-sm"
           />
         </div>
+        {variations.length > 1 && (
+          <div
+            role="group"
+            aria-label="Generated variations"
+            className="mt-3 flex items-center justify-center gap-2 overflow-x-auto pb-0.5"
+          >
+            {variations.map((item, idx) => {
+              const selected = item.id === generation.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setSelectedVarId(item.id)}
+                  title={`Variation ${idx + 1} · Seed ${item.seed}`}
+                  className={`btn-press overflow-hidden rounded-xl border-2 p-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
+                    selected
+                      ? "border-amber-500 bg-amber-50"
+                      : "border-transparent opacity-70 hover:opacity-100"
+                  }`}
+                >
+                  <img
+                    src={convertFileSrc(joinPath(workspacePath, item.filename))}
+                    alt={`Variation ${idx + 1}`}
+                    className="size-12 rounded-lg object-cover"
+                  />
+                </button>
+              );
+            })}
+          </div>
+        )}
         <p className="mt-3 line-clamp-2 text-xs leading-5 text-slate-600">
           {generation.prompt}
         </p>
@@ -278,11 +324,21 @@ export function GenerationResultDialog({
           )}
         </div>
 
-        <div className="mt-5 flex items-center justify-end gap-2">
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+          {onGenerateAgain !== undefined && (
+            <button
+              type="button"
+              onClick={() => onGenerateAgain(generation)}
+              title="Run this prompt again with a new random seed"
+              className="btn-press mr-auto rounded-full border border-slate-300/80 bg-white/70 px-3.5 py-2 text-xs font-medium text-slate-700 hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            >
+              Generate again
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onViewImage(generation)}
-            className="rounded-full border border-slate-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            className="btn-press rounded-full border border-slate-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
           >
             View image
           </button>
@@ -290,7 +346,7 @@ export function GenerationResultDialog({
             type="button"
             autoFocus
             onClick={onClose}
-            className="rounded-full bg-slate-900 px-5 py-2 text-xs font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            className="btn-press rounded-full bg-slate-900 px-5 py-2 text-xs font-medium text-slate-50 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
           >
             Done
           </button>

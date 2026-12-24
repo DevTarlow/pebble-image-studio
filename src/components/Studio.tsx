@@ -213,6 +213,7 @@ function StudioWorkspace({
     openBrush,
     generateFromBrush,
     generateFromPrompt,
+    generateAgain,
     stopGeneration,
     unloadNow,
     requestFreeVram,
@@ -223,6 +224,44 @@ function StudioWorkspace({
     activeBinId === null
       ? null
       : (bins.find((bin) => bin.id === activeBinId)?.name ?? null);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (document.querySelector("dialog[open]") !== null) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const inInput =
+        target !== null &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPromptBarOpen(true, true);
+        return;
+      }
+      if (!inInput && event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        event.preventDefault();
+        setPromptBarOpen(true, true);
+        return;
+      }
+      if (event.key === "Escape" && !event.defaultPrevented && !generating) {
+        if (document.querySelector(".popover-surface") !== null) {
+          return;
+        }
+        if (bucketsOpen) {
+          setBucketsOpen(false);
+        } else if (promptBarOpen) {
+          setPromptBarOpen(false);
+        }
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [bucketsOpen, promptBarOpen, generating, setBucketsOpen, setPromptBarOpen]);
 
   const selectedIndex =
     selectedGeneration === null
@@ -376,6 +415,7 @@ function StudioWorkspace({
           onClose={() => setSelectedGeneration(null)}
           onReusePrompt={reusePrompt}
           onReusePromptAndSeed={reusePromptAndSeed}
+          onGenerateAgain={(target) => void generateAgain(target)}
           onUseReference={useGenerationAsReference}
           onBrushEdit={openBrush}
           onChanged={refreshGallery}
@@ -467,6 +507,7 @@ function StudioWorkspace({
             setGenerationResult(null);
             setSelectedGeneration(target);
           }}
+          onGenerateAgain={(target) => void generateAgain(target)}
           onUpdated={(updated) => {
             setGenerationResult((current) =>
               current !== null && current.kind === "success"

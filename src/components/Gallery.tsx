@@ -652,6 +652,28 @@ export function Gallery({
   }, [generations]);
 
   const selectionActive = selectedIds.size > 0;
+
+  useEffect(() => {
+    if (!selectionActive) {
+      return;
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") {
+        return;
+      }
+      if (
+        document.querySelector("dialog[open]") !== null ||
+        document.querySelector(".popover-surface") !== null
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      setSelectedIds(new Set<number>());
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [selectionActive]);
   const binNames = new Map(bins.map((bin) => [bin.id, bin.name]));
   const hasActiveFilters =
     searchQuery.trim().length > 0 ||
@@ -1459,10 +1481,10 @@ export function Gallery({
 
       {confirmOpen && (
         <Modal
-          title={`Delete ${pendingCount} ${
+          title={`Move ${pendingCount} ${
             pendingCount === 1 ? "image" : "images"
-          }?`}
-          subtitle="This cannot be undone."
+          } to Trash?`}
+          subtitle="You can restore removed PNGs from your Trash / Recycle Bin."
           onClose={() => {
             if (!deleting) {
               setConfirmOpen(false);
@@ -1472,8 +1494,8 @@ export function Gallery({
         >
           <div className="p-5 sm:p-6">
             <p className="text-sm leading-6 text-slate-600">
-              The selected PNG files will be permanently removed from your
-              workspace folder and from Pebble.
+              The selected records will be removed from Pebble and their PNG
+              files moved to your Trash / Recycle Bin.
             </p>
             {deleteFailure !== null && (
               <div className="mt-3">
@@ -1497,10 +1519,8 @@ export function Gallery({
                 className="rounded-full bg-red-700 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {deleting
-                  ? "Deleting…"
-                  : `Delete ${pendingCount} ${
-                      pendingCount === 1 ? "image" : "images"
-                    }`}
+                  ? "Removing…"
+                  : `Move ${pendingCount} to Trash`}
               </button>
             </div>
           </div>

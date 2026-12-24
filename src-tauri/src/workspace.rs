@@ -118,6 +118,19 @@ impl ManagerState {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowState {
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub x: Option<i32>,
+    #[serde(default)]
+    pub y: Option<i32>,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Settings {
@@ -131,6 +144,8 @@ struct Settings {
     advanced: AdvancedSettings,
     #[serde(default = "default_idle_unload_minutes")]
     idle_unload_minutes: u32,
+    #[serde(default)]
+    window: Option<WindowState>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -661,6 +676,21 @@ impl WorkspaceManager {
         Ok(self.read_settings()?.advanced)
     }
 
+    pub fn window_state(&self) -> Result<Option<WindowState>, WorkspaceError> {
+        let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
+        Ok(self.read_settings()?.window)
+    }
+
+    pub fn set_window_state(&self, window: WindowState) -> Result<(), WorkspaceError> {
+        let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
+        let mut settings = self.read_settings()?;
+        settings.window = Some(window);
+        self.write_settings(&settings)?;
+        Ok(())
+    }
+
     pub fn idle_unload_minutes(&self) -> Result<u32, WorkspaceError> {
         let mut state = self.lock()?;
         self.ensure_restored(&mut state);
@@ -941,11 +971,7 @@ impl WorkspaceManager {
 
             let mut file_deleted = false;
             if input.delete_file {
-                match fs::remove_file(root.join(&filename)) {
-                    Ok(()) => file_deleted = true,
-                    Err(error) if error.kind() == ErrorKind::NotFound => {}
-                    Err(_) => return Err(WorkspaceError::FileRemoval),
-                }
+                file_deleted = trash_or_remove_file(&root.join(&filename))?;
                 let _ = fs::remove_file(root.join(THUMBNAIL_DIR).join(&filename));
             }
 
@@ -1077,11 +1103,7 @@ impl WorkspaceManager {
             }
             if delete_files {
                 for filename in filenames {
-                    match fs::remove_file(root.join(&filename)) {
-                        Ok(()) => {}
-                        Err(error) if error.kind() == ErrorKind::NotFound => {}
-                        Err(_) => return Err(WorkspaceError::FileRemoval),
-                    }
+                    let _ = trash_or_remove_file(&root.join(&filename))?;
                     let _ = fs::remove_file(root.join(THUMBNAIL_DIR).join(&filename));
                 }
             }
@@ -1478,7 +1500,24 @@ fn validate_dimensions(width: u32, height: u32) -> Result<(), WorkspaceError> {
     Ok(())
 }
 
-pub(crate) fn validate_png_filename(filename: &str) -> Result<(), WorkspaceError> {
+pub(crate) fn trash_or_remove_file(path: &Path) -> Result<bool, WorkspaceError> {
+    if !path.exists() {
+        return Ok(false);
+    }
+    #[cfg(not(test))]
+    {
+        if trash::delete(path).is_ok() {
+            return Ok(true);
+        }
+    }
+    match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(WorkspaceError::FileRemoval),
+    }
+}
+
+pub fn validate_png_filename(filename: &str) -> Result<(), WorkspaceError> {
     let has_unsafe_character = filename.is_empty()
         || filename.chars().any(|character| {
             character.is_control()
