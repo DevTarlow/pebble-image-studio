@@ -464,10 +464,19 @@ function StudioWorkspace({
         <GenerationResultDialog
           result={generationResult}
           workspacePath={workspace.path}
+          bins={bins}
           onViewImage={(target) => {
             setGenerationResult(null);
             setSelectedGeneration(target);
           }}
+          onUpdated={(updated) => {
+            setGenerationResult((current) =>
+              current !== null && current.kind === "success"
+                ? { ...current, generation: updated }
+                : current,
+            );
+          }}
+          onChanged={refreshGallery}
           onClose={() => setGenerationResult(null)}
         />
       )}

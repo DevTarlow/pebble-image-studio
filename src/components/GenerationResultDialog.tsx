@@ -1,25 +1,66 @@
+import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
-import type { CommandFailure } from "../lib/errors";
+import { describeCommandFailure, type CommandFailure } from "../lib/errors";
 import { joinPath } from "../lib/studio";
-import type { Generation } from "../lib/workspace";
+import {
+  batchMoveGenerations,
+  updateGeneration,
+  type Bin,
+  type Generation,
+} from "../lib/workspace";
+import { InlineError } from "./InlineError";
 import { Modal } from "./Modal";
 
 export type GenerationResultNotice =
-  | { kind: "success"; generation: Generation; count: number }
+  | { kind: "success"; generation: Generation; count: number; ids: number[] }
   | { kind: "failure"; failure: CommandFailure };
 
 export function GenerationResultDialog({
   result,
   workspacePath,
+  bins,
   onViewImage,
+  onUpdated,
+  onChanged,
   onClose,
 }: {
   result: GenerationResultNotice;
   workspacePath: string;
+  bins: Bin[];
   onViewImage: (generation: Generation) => void;
+  onUpdated: (updated: Generation) => void;
+  onChanged: () => void;
   onClose: () => void;
 }) {
+  const initialBin =
+    result.kind === "success" && result.generation.binId !== null
+      ? String(result.generation.binId)
+      : "unfiled";
+  const resultId = result.kind === "success" ? result.generation.id : null;
+  const [bucketValue, setBucketValue] = useState(initialBin);
+  const [moving, setMoving] = useState(false);
+  const [moveNotice, setMoveNotice] = useState<string | null>(null);
+  const [moveFailure, setMoveFailure] = useState<CommandFailure | null>(null);
+  const noticeTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    setBucketValue(initialBin);
+  }, [initialBin, resultId]);
+
+  useEffect(() => {
+    setMoveNotice(null);
+    setMoveFailure(null);
+  }, [resultId]);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimer.current !== null) {
+        window.clearTimeout(noticeTimer.current);
+      }
+    };
+  }, []);
+
   if (result.kind === "failure") {
     return (
       <Modal
@@ -70,7 +111,7 @@ export function GenerationResultDialog({
     );
   }
 
-  const { generation, count } = result;
+  const { generation, count, ids } = result;
   const imageSrc = convertFileSrc(joinPath(workspacePath, generation.filename));
   const title =
     count > 1 ? `${count} images created!` : "Image created!";
@@ -80,6 +121,53 @@ export function GenerationResultDialog({
   ];
   if (generation.isRgba) {
     subtitleParts.push("Transparent PNG");
+  }
+
+  async function moveToBucket(nextValue: string) {
+    const targetBinId = nextValue === "unfiled" ? null : Number(nextValue);
+    if (moving || targetBinId === generation.binId) {
+      return;
+    }
+    const previousValue = bucketValue;
+    setBucketValue(nextValue);
+    setMoving(true);
+    setMoveNotice(null);
+    setMoveFailure(null);
+
+    try {
+      let updated: Generation;
+      if (ids.length > 1) {
+        await batchMoveGenerations(ids, targetBinId);
+        updated = { ...generation, binId: targetBinId };
+      } else {
+        updated = await updateGeneration(generation.id, { binId: targetBinId });
+      }
+      onUpdated(updated);
+      onChanged();
+      const targetName =
+        targetBinId === null
+          ? null
+          : (bins.find((bin) => bin.id === targetBinId)?.name ?? "bucket");
+      setMoveNotice(
+        targetName === null
+          ? ids.length > 1
+            ? "Removed from buckets."
+            : "Removed from bucket."
+          : `Added to ${targetName}.`,
+      );
+      if (noticeTimer.current !== null) {
+        window.clearTimeout(noticeTimer.current);
+      }
+      noticeTimer.current = window.setTimeout(() => {
+        setMoveNotice(null);
+        noticeTimer.current = null;
+      }, 2800);
+    } catch (error: unknown) {
+      setBucketValue(previousValue);
+      setMoveFailure(describeCommandFailure(error));
+    } finally {
+      setMoving(false);
+    }
   }
 
   return (
@@ -106,6 +194,45 @@ export function GenerationResultDialog({
         <p className="mt-3 line-clamp-2 text-xs leading-5 text-slate-600">
           {generation.prompt}
         </p>
+
+        <div className="mt-4">
+          <label className="block text-xs font-medium text-slate-500">
+            {count > 1 ? "Add these images to a bucket" : "Add to bucket"}
+            <select
+              value={bucketValue}
+              disabled={moving || bins.length === 0}
+              onChange={(event) => void moveToBucket(event.target.value)}
+              className="mt-1.5 h-9 w-full rounded-full border border-slate-300/80 bg-white/70 px-3 text-xs font-medium text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+            >
+              <option value="unfiled">Unfiled</option>
+              {bins.map((bin) => (
+                <option key={bin.id} value={String(bin.id)}>
+                  {bin.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {bins.length === 0 && (
+            <p className="mt-1 text-[11px] leading-4 text-slate-400">
+              Create a bucket with &ldquo;+ New Bucket&rdquo; in the header to organize images.
+            </p>
+          )}
+          {moveNotice !== null && (
+            <p
+              role="status"
+              aria-live="polite"
+              className="mt-1.5 text-xs font-medium text-emerald-700"
+            >
+              {moveNotice}
+            </p>
+          )}
+          {moveFailure !== null && (
+            <div className="mt-2">
+              <InlineError failure={moveFailure} />
+            </div>
+          )}
+        </div>
+
         <div className="mt-5 flex items-center justify-end gap-2">
           <button
             type="button"

@@ -352,7 +352,12 @@ export function useStudioWorkspace({
     if (result !== null) {
       setBrushSource(null);
       showResult(result);
-      setGenerationResult({ kind: "success", generation: result, count: 1 });
+      setGenerationResult({
+        kind: "success",
+        generation: result,
+        count: 1,
+        ids: [result.id],
+      });
     }
     return result;
   }
@@ -411,6 +416,7 @@ export function useStudioWorkspace({
           kind: "success",
           generation: created[created.length - 1]!,
           count: created.length,
+          ids: created.map((entry) => entry.id),
         });
       }
     } finally {
