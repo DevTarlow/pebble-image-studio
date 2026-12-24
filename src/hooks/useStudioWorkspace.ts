@@ -80,6 +80,8 @@ export function useStudioWorkspace({
     total: number;
   } | null>(null);
   const batchCancelled = useRef(false);
+  const batchCreatedRef = useRef<Generation[]>([]);
+  const batchTotalRef = useRef(1);
 
   const [selectedGeneration, setSelectedGeneration] =
     useState<Generation | null>(null);
@@ -110,7 +112,16 @@ export function useStudioWorkspace({
 
   const generation = useImageGeneration({
     onFailure: (failure) => {
-      setGenerationResult({ kind: "failure", failure });
+      if (batchTotalRef.current > 1 && batchCreatedRef.current.length > 0) {
+        setGenerationResult({
+          kind: "failure",
+          failure,
+          created: [...batchCreatedRef.current],
+          totalRequested: batchTotalRef.current,
+        });
+      } else {
+        setGenerationResult({ kind: "failure", failure });
+      }
     },
   });
   const engine = useEngineStatus();
@@ -168,9 +179,9 @@ export function useStudioWorkspace({
 
   useEffect(() => {
     let alive = true;
-    if (previousBin.current !== activeBinId) {
+    const binChanged = previousBin.current !== activeBinId;
+    if (binChanged) {
       previousBin.current = activeBinId;
-      setGenerations([]);
     }
     setGalleryStatus("loading");
     setGalleryFailure(null);
@@ -183,6 +194,9 @@ export function useStudioWorkspace({
       })
       .catch((error: unknown) => {
         if (alive) {
+          if (binChanged) {
+            setGenerations([]);
+          }
           setGalleryStatus("failed");
           setGalleryFailure(describeCommandFailure(error));
         }
@@ -384,6 +398,8 @@ export function useStudioWorkspace({
     const created: Generation[] = [];
     let stoppedWithFailure = false;
     batchCancelled.current = false;
+    batchCreatedRef.current = [];
+    batchTotalRef.current = total;
 
     try {
       for (let i = 0; i < total; i++) {
@@ -409,19 +425,25 @@ export function useStudioWorkspace({
           break;
         }
         created.push(result);
+        batchCreatedRef.current = [...created];
         showResult(result);
       }
-      if (created.length > 0 && !stoppedWithFailure && !batchCancelled.current) {
+      if (created.length > 0 && !stoppedWithFailure) {
         setGenerationResult({
           kind: "success",
           generation: created[created.length - 1]!,
           count: created.length,
           ids: created.map((entry) => entry.id),
+          generations: created,
+          stoppedEarly: batchCancelled.current && created.length < total,
+          totalRequested: total,
         });
       }
     } finally {
       setBatchProgress(null);
       batchCancelled.current = false;
+      batchCreatedRef.current = [];
+      batchTotalRef.current = 1;
     }
   }
 

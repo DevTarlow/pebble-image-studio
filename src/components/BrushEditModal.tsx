@@ -321,6 +321,7 @@ export function BrushEditModal({
         return;
       }
       if (event.code === "Space") {
+        event.preventDefault();
         spaceHeld.current = true;
         return;
       }
@@ -389,10 +390,13 @@ export function BrushEditModal({
       setCursor(null);
       return;
     }
+    // The cursor element lives inside the CSS-scaled wrapper, so convert
+    // getBoundingClientRect() screen coordinates back to unscaled wrapper space.
+    const unscaledWidth = bounds.width / zoom;
     setCursor({
-      x: event.clientX - bounds.left,
-      y: event.clientY - bounds.top,
-      scale: bounds.width / element.width,
+      x: (event.clientX - bounds.left) / zoom,
+      y: (event.clientY - bounds.top) / zoom,
+      scale: unscaledWidth / element.width,
     });
   }
 
@@ -557,7 +561,7 @@ export function BrushEditModal({
       {confirmDiscard && !generating && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 border-b border-amber-200/80 bg-amber-50/90 px-5 py-3 text-xs text-amber-950 sm:px-6"
+          className="surface-enter flex flex-wrap items-center justify-between gap-3 border-b border-amber-200/80 bg-amber-50/90 px-5 py-3 text-xs text-amber-950 sm:px-6"
         >
           <p className="font-medium">
             Discard your painted mask and edit instruction?
@@ -566,7 +570,7 @@ export function BrushEditModal({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-full border border-red-300 bg-white px-3 py-1.5 font-medium text-red-700 transition-colors hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+              className="btn-press rounded-full border border-red-300 bg-white px-3 py-1.5 font-medium text-red-700 hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
             >
               Discard
             </button>
@@ -574,7 +578,7 @@ export function BrushEditModal({
               type="button"
               autoFocus
               onClick={() => setConfirmDiscard(false)}
-              className="rounded-full bg-slate-900 px-3 py-1.5 font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+              className="btn-press rounded-full bg-slate-900 px-3 py-1.5 font-medium text-slate-50 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
             >
               Keep editing
             </button>
@@ -596,7 +600,7 @@ export function BrushEditModal({
                 aria-pressed={tool === "brush"}
                 title="Brush (B)"
                 onClick={() => setTool("brush")}
-                className={`h-8 rounded-full px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 ${
+                className={`btn-press h-8 rounded-full px-3.5 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 ${
                   tool === "brush"
                     ? "bg-white text-slate-900 shadow-sm"
                     : "text-slate-500 hover:text-slate-800"
@@ -610,7 +614,7 @@ export function BrushEditModal({
                 aria-pressed={tool === "eraser"}
                 title="Eraser (E)"
                 onClick={() => setTool("eraser")}
-                className={`h-8 rounded-full px-3.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 ${
+                className={`btn-press h-8 rounded-full px-3.5 text-xs font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50 ${
                   tool === "eraser"
                     ? "bg-white text-slate-900 shadow-sm"
                     : "text-slate-500 hover:text-slate-800"
@@ -645,7 +649,7 @@ export function BrushEditModal({
               disabled={generating || !canUndo}
               onClick={undo}
               title="Undo last stroke (Ctrl/Cmd+Z)"
-              className="h-9 rounded-full border border-slate-300/80 bg-white/60 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-40"
+              className="btn-press h-9 rounded-full border border-slate-300/80 bg-white/60 px-3.5 text-xs font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-40"
             >
               Undo
             </button>
@@ -655,7 +659,7 @@ export function BrushEditModal({
               disabled={generating || !canRedo}
               onClick={redo}
               title="Redo (Ctrl/Cmd+Shift+Z)"
-              className="h-9 rounded-full border border-slate-300/80 bg-white/60 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-40"
+              className="btn-press h-9 rounded-full border border-slate-300/80 bg-white/60 px-3.5 text-xs font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-40"
             >
               Redo
             </button>
@@ -668,7 +672,7 @@ export function BrushEditModal({
                   setPan({ x: 0, y: 0 });
                 }}
                 title="Reset zoom and pan"
-                className="h-9 rounded-full border border-slate-300/80 bg-white/60 px-3 text-xs font-medium tabular-nums text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+                className="surface-enter btn-press h-9 rounded-full border border-slate-300/80 bg-white/60 px-3 text-xs font-medium tabular-nums text-slate-600 hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
               >
                 {Math.round(zoom * 100)}% ↺
               </button>
@@ -678,7 +682,7 @@ export function BrushEditModal({
               type="button"
               disabled={generating || !hasMask}
               onClick={clearMask}
-              className="h-9 rounded-full border border-slate-300/80 bg-white/60 px-3.5 text-xs font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-40"
+              className="btn-press h-9 rounded-full border border-slate-300/80 bg-white/60 px-3.5 text-xs font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-40"
             >
               Clear
             </button>
@@ -811,7 +815,7 @@ export function BrushEditModal({
                 : "Paint with the brush to create the mask."}
             </p>
             <p className="mt-1.5 text-[11px] text-slate-400">
-              Shortcuts: B brush · E eraser · [ ] size · Ctrl+Z/Y undo/redo · Scroll zoom · Space+drag pan
+              Shortcuts: B brush · E eraser · [ ] size · Ctrl+Z/Y undo/redo · Scroll zoom · Space+drag pan · Ctrl+Enter generate
             </p>
           </div>
 
@@ -823,7 +827,7 @@ export function BrushEditModal({
                 type="button"
                 disabled={stopping}
                 onClick={onStop}
-                className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-full border border-red-300/80 bg-white/80 px-4 text-xs font-medium text-red-700 transition-colors hover:border-red-400 hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-60"
+                className="surface-enter btn-press inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-full border border-red-300/80 bg-white/80 px-4 text-xs font-medium text-red-700 hover:border-red-400 hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <svg
                   viewBox="0 0 24 24"
@@ -840,7 +844,7 @@ export function BrushEditModal({
               type="button"
               disabled={!canGenerate}
               onClick={() => void submit()}
-              className="inline-flex h-11 w-full items-center justify-center rounded-full bg-slate-900 px-5 text-sm font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:bg-slate-400"
+              className="btn-press inline-flex h-11 w-full items-center justify-center rounded-full bg-slate-900 px-5 text-sm font-medium text-slate-50 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:bg-slate-400"
             >
               {generating ? "Generating…" : "Generate edit"}
             </button>

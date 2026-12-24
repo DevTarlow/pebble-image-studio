@@ -1146,8 +1146,10 @@ export function Gallery({
         <div>
           <h2 className="mt-1 font-serif text-3xl font-medium tracking-tight text-slate-950">
             {activeBinName ?? "All images"}
-            <span className="ml-2 align-middle text-sm font-sans font-normal tracking-normal text-slate-400">
-              {generations.length}
+            <span className="ml-2 align-middle text-sm font-sans font-normal tracking-normal tabular-nums text-slate-400">
+              {hasActiveFilters
+                ? `${ordered.length} of ${generations.length}`
+                : generations.length}
             </span>
           </h2>
         </div>
@@ -1359,7 +1361,9 @@ export function Gallery({
       <div
         key={`${activeBinId ?? "all"}-${page}`}
         ref={gridRef}
-        className="surface-enter grid gap-3"
+        className={`surface-enter grid gap-3 transition-opacity duration-150 ${
+          status === "loading" ? "opacity-60 pointer-events-none" : "opacity-100"
+        }`}
         style={{
           gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`,
           gridAutoRows: `${MASONRY_ROW}px`,

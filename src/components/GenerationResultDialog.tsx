@@ -13,8 +13,21 @@ import { InlineError } from "./InlineError";
 import { Modal } from "./Modal";
 
 export type GenerationResultNotice =
-  | { kind: "success"; generation: Generation; count: number; ids: number[] }
-  | { kind: "failure"; failure: CommandFailure };
+  | {
+      kind: "success";
+      generation: Generation;
+      count: number;
+      ids: number[];
+      generations?: Generation[];
+      stoppedEarly?: boolean;
+      totalRequested?: number;
+    }
+  | {
+      kind: "failure";
+      failure: CommandFailure;
+      created?: Generation[];
+      totalRequested?: number;
+    };
 
 export function GenerationResultDialog({
   result,
@@ -66,10 +79,16 @@ export function GenerationResultDialog({
   }, []);
 
   if (result.kind === "failure") {
+    const partial = result.created ?? [];
+    const lastPartial = partial.length > 0 ? partial[partial.length - 1]! : null;
     return (
       <Modal
         title="Image generation failed"
-        subtitle="Something stopped this image from finishing."
+        subtitle={
+          lastPartial !== null && result.totalRequested !== undefined
+            ? `Stopped after ${partial.length} of ${result.totalRequested} images.`
+            : "Something stopped this image from finishing."
+        }
         onClose={onClose}
         width="max-w-md"
       >
@@ -100,12 +119,28 @@ export function GenerationResultDialog({
               )}
             </div>
           </div>
-          <div className="mt-5 flex justify-end">
+          {lastPartial !== null && result.totalRequested !== undefined && (
+            <div className="surface-enter mt-3 rounded-2xl border border-amber-200/80 bg-amber-50/80 p-3 text-xs leading-5 text-amber-950">
+              {partial.length} of {result.totalRequested}{" "}
+              {partial.length === 1 ? "image was" : "images were"} saved to your
+              gallery before the run stopped.
+            </div>
+          )}
+          <div className="mt-5 flex justify-end gap-2">
+            {lastPartial !== null && (
+              <button
+                type="button"
+                onClick={() => onViewImage(lastPartial)}
+                className="btn-press rounded-full border border-slate-300/80 bg-white/70 px-4 py-2 text-xs font-medium text-slate-700 hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+              >
+                View saved image
+              </button>
+            )}
             <button
               type="button"
               autoFocus
               onClick={onClose}
-              className="rounded-full bg-slate-900 px-5 py-2 text-xs font-medium text-slate-50 transition-colors hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+              className="btn-press rounded-full bg-slate-900 px-5 py-2 text-xs font-medium text-slate-50 hover:bg-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
             >
               Close
             </button>
@@ -117,8 +152,11 @@ export function GenerationResultDialog({
 
   const { generation, count, ids } = result;
   const imageSrc = convertFileSrc(joinPath(workspacePath, generation.filename));
-  const title =
-    count > 1 ? `${count} images created!` : "Image created!";
+  const title = result.stoppedEarly && result.totalRequested !== undefined
+    ? `Stopped · ${count} of ${result.totalRequested} saved`
+    : count > 1
+      ? `${count} images created!`
+      : "Image created!";
   const subtitleParts = [
     `${generation.width} × ${generation.height}`,
     `Seed ${generation.seed}`,

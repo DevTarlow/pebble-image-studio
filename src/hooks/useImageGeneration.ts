@@ -71,11 +71,17 @@ export function useImageGeneration(options?: {
         setState({ status: "idle" });
         return null;
       }
-      setState({
-        status: "failed",
-        failure,
-      });
-      onFailureRef.current?.(failure);
+      if (onFailureRef.current !== undefined) {
+        // The caller displays the failure dialog; avoid rendering a duplicate
+        // inline error card behind the modal.
+        setState({ status: "idle" });
+        onFailureRef.current(failure);
+      } else {
+        setState({
+          status: "failed",
+          failure,
+        });
+      }
       return null;
     } finally {
       active.current = false;
