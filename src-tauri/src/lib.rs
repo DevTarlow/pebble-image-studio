@@ -378,6 +378,15 @@ async fn delete_generation(
 }
 
 #[tauri::command]
+async fn reorder_generations(
+    ids: Vec<i64>,
+    workspace: State<'_, WorkspaceManager>,
+) -> Result<(), CommandError> {
+    let workspace = workspace.inner().clone();
+    run_workspace_task(move || workspace.reorder_generations(&ids)).await
+}
+
+#[tauri::command]
 async fn batch_move_generations(
     ids: Vec<i64>,
     bin_id: Option<i64>,
@@ -972,6 +981,7 @@ pub fn run() {
             create_generation,
             update_generation,
             delete_generation,
+            reorder_generations,
             batch_move_generations,
             batch_delete_generations,
             list_loras,

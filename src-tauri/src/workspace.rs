@@ -11,7 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::error::CommandError;
 
 const STUDIO_DB_FILENAME: &str = "studio.db";
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_BIN_NAME_CHARS: usize = 80;
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
@@ -79,8 +79,13 @@ CREATE TABLE generation_loras (
 CREATE INDEX generations_is_favorite_idx ON generations(is_favorite);
 "#;
 
+const MIGRATION_V3: &str = r#"
+ALTER TABLE generations ADD COLUMN sort_order INTEGER;
+CREATE INDEX generations_sort_order_idx ON generations(sort_order ASC, created_at DESC, id DESC);
+"#;
+
 const GENERATION_SELECT: &str = "SELECT id, filename, prompt, mode, seed, width, height, \
-    is_rgba, is_favorite, created_at, bin_id, parent_id FROM generations";
+    is_rgba, is_favorite, created_at, bin_id, parent_id, sort_order FROM generations";
 
 #[derive(Clone)]
 pub struct WorkspaceManager {
@@ -301,6 +306,7 @@ pub struct Generation {
     pub created_at: String,
     pub bin_id: Option<i64>,
     pub parent_id: Option<i64>,
+    pub sort_order: Option<i64>,
     pub references: Vec<String>,
     pub loras: Vec<GenerationLora>,
 }
@@ -744,7 +750,9 @@ impl WorkspaceManager {
             let raw_generations = {
                 let sql = format!(
                     "{GENERATION_SELECT} WHERE (?1 IS NULL OR bin_id = ?1) \
-                     ORDER BY is_favorite DESC, created_at DESC, id DESC"
+                     ORDER BY is_favorite DESC, \
+                     CASE WHEN sort_order IS NULL THEN 0 ELSE 1 END ASC, \
+                     sort_order ASC, created_at DESC, id DESC"
                 );
                 let mut statement = conn.prepare(&sql)?;
                 let rows = statement.query_map(params![filter.bin_id], raw_generation_from_row)?;
@@ -1017,6 +1025,24 @@ impl WorkspaceManager {
             drop(stmt);
             transaction.commit()?;
             Ok(moved)
+        })
+    }
+
+    pub fn reorder_generations(&self, ids: &[i64]) -> Result<(), WorkspaceError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.with_database(|_, conn| {
+            let transaction = conn.transaction()?;
+            {
+                let mut stmt =
+                    transaction.prepare("UPDATE generations SET sort_order = ?1 WHERE id = ?2")?;
+                for (index, id) in ids.iter().enumerate() {
+                    stmt.execute(params![index as i64, id])?;
+                }
+            }
+            transaction.commit()?;
+            Ok(())
         })
     }
 
@@ -1393,11 +1419,15 @@ fn migrate(connection: &mut Connection) -> Result<(), WorkspaceError> {
         let transaction = connection.transaction()?;
         transaction.execute_batch(MIGRATION_V1)?;
         transaction.execute_batch(MIGRATION_V2)?;
+        transaction.execute_batch(MIGRATION_V3)?;
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;
-    } else if version < 2 {
+    } else if version < 3 {
         let transaction = connection.transaction()?;
-        transaction.execute_batch(MIGRATION_V2)?;
+        if version < 2 {
+            transaction.execute_batch(MIGRATION_V2)?;
+        }
+        transaction.execute_batch(MIGRATION_V3)?;
         transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         transaction.commit()?;
     }
@@ -1581,6 +1611,7 @@ struct RawGeneration {
     created_at: String,
     bin_id: Option<i64>,
     parent_id: Option<i64>,
+    sort_order: Option<i64>,
 }
 
 impl TryFrom<RawGeneration> for Generation {
@@ -1611,6 +1642,7 @@ impl TryFrom<RawGeneration> for Generation {
             created_at: raw.created_at,
             bin_id: raw.bin_id,
             parent_id: raw.parent_id,
+            sort_order: raw.sort_order,
             references: Vec::new(),
             loras: Vec::new(),
         })
@@ -1631,6 +1663,7 @@ fn raw_generation_from_row(row: &Row<'_>) -> rusqlite::Result<RawGeneration> {
         created_at: row.get(9)?,
         bin_id: row.get(10)?,
         parent_id: row.get(11)?,
+        sort_order: row.get(12)?,
     })
 }
 
@@ -1903,7 +1936,7 @@ mod tests {
             error,
             WorkspaceError::UnsupportedSchema {
                 found: 99,
-                supported: 2
+                supported: SCHEMA_VERSION
             }
         ));
     }
@@ -2780,5 +2813,73 @@ mod tests {
         assert!(manager.set_idle_unload_minutes(61).is_err());
         assert_eq!(manager.set_idle_unload_minutes(15).expect("save 15"), 15);
         assert_eq!(manager.idle_unload_minutes().expect("reload 15"), 15);
+    }
+
+    #[test]
+    fn reorder_generations_persists_positions_and_keeps_starred_first() {
+        let fixture = Fixture::new();
+        write_png(&fixture.root, "one.png");
+        write_png(&fixture.root, "two.png");
+        write_png(&fixture.root, "three.png");
+        write_png(&fixture.root, "four.png");
+
+        let first = fixture
+            .manager
+            .create_generation(new_generation("one.png"))
+            .expect("first");
+        let second = fixture
+            .manager
+            .create_generation(new_generation("two.png"))
+            .expect("second");
+        let third = fixture
+            .manager
+            .create_generation(new_generation("three.png"))
+            .expect("third");
+
+        fixture
+            .manager
+            .reorder_generations(&[first.id, third.id, second.id])
+            .expect("reorder generations");
+        let listed = fixture
+            .manager
+            .list_generations(ListGenerations::default())
+            .expect("list reordered");
+        assert_eq!(
+            listed.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            vec![first.id, third.id, second.id]
+        );
+
+        fixture
+            .manager
+            .update_generation(
+                second.id,
+                GenerationChanges {
+                    is_favorite: Some(true),
+                    ..Default::default()
+                },
+            )
+            .expect("star second");
+        let starred_first = fixture
+            .manager
+            .list_generations(ListGenerations::default())
+            .expect("list starred first");
+        assert_eq!(
+            starred_first.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            vec![second.id, first.id, third.id]
+        );
+
+        // A newly generated image (sort_order = NULL) lands at the top of the unstarred group.
+        let fourth = fixture
+            .manager
+            .create_generation(new_generation("four.png"))
+            .expect("fourth");
+        let with_new = fixture
+            .manager
+            .list_generations(ListGenerations::default())
+            .expect("list with new");
+        assert_eq!(
+            with_new.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+            vec![second.id, fourth.id, first.id, third.id]
+        );
     }
 }

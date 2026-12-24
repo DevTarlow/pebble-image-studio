@@ -15,6 +15,7 @@ import {
   batchDeleteGenerations,
   batchMoveGenerations,
   ensureGenerationThumbnail,
+  reorderGenerations,
   updateGeneration,
   type Bin,
   type Generation,
@@ -30,10 +31,10 @@ const CARD_ACTION_BUTTON =
   "pointer-events-auto flex items-center justify-center rounded-full bg-white/95 text-slate-800 shadow-sm transition-colors hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-not-allowed disabled:opacity-50";
 
 type GallerySize = "small" | "medium" | "large";
-type GallerySort = "newest" | "oldest";
+type GallerySort = "newest" | "oldest" | "custom";
 
 const GALLERY_SIZES: readonly GallerySize[] = ["small", "medium", "large"];
-const GALLERY_SORTS: readonly GallerySort[] = ["newest", "oldest"];
+const GALLERY_SORTS: readonly GallerySort[] = ["newest", "oldest", "custom"];
 const SIZE_STORAGE_KEY = "pebble:gallery-size";
 const SORT_STORAGE_KEY = "pebble:gallery-sort";
 
@@ -112,6 +113,12 @@ function GalleryCard({
   onUseReference,
   onBrushEdit,
   onDragStart,
+  onDragEndCard,
+  dropEdge,
+  onDragOverCard,
+  onDragLeaveCard,
+  onDropOnCard,
+  onKeyboardMove,
   brushDisabled,
 }: {
   generation: Generation;
@@ -129,6 +136,12 @@ function GalleryCard({
   onUseReference: (generation: Generation) => void;
   onBrushEdit: (generation: Generation) => void;
   onDragStart: (event: DragEvent, generation: Generation) => void;
+  onDragEndCard: () => void;
+  dropEdge: "before" | "after" | null;
+  onDragOverCard: (event: DragEvent, generation: Generation) => void;
+  onDragLeaveCard: (generation: Generation) => void;
+  onDropOnCard: (event: DragEvent, generation: Generation) => void;
+  onKeyboardMove: (generation: Generation, direction: -1 | 1) => void;
   brushDisabled: boolean;
 }) {
   const filePath = joinPath(workspacePath, generation.filename);
@@ -204,15 +217,43 @@ function GalleryCard({
 
   return (
     <article
-      className={`group relative gallery-card ${dragging ? "opacity-40" : ""}`}
+      className={`group relative gallery-card ${
+        dragging ? "opacity-40" : ""
+      } ${!actionsDisabled ? "cursor-grab active:cursor-grabbing" : ""}`}
       style={{ gridRowEnd: `span ${rowSpan}` }}
       draggable={!actionsDisabled}
       onDragStart={(event) => {
         setDragging(true);
         onDragStart(event, generation);
       }}
-      onDragEnd={() => setDragging(false)}
+      onDragEnd={() => {
+        setDragging(false);
+        onDragEndCard();
+      }}
+      onDragOver={(event) => onDragOverCard(event, generation)}
+      onDragLeave={() => onDragLeaveCard(generation)}
+      onDrop={(event) => onDropOnCard(event, generation)}
+      onKeyDown={(event) => {
+        if (actionsDisabled || !event.altKey) {
+          return;
+        }
+        if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+          event.preventDefault();
+          onKeyboardMove(generation, -1);
+        } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+          event.preventDefault();
+          onKeyboardMove(generation, 1);
+        }
+      }}
     >
+      {dropEdge !== null && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-y-1 z-30 w-1 rounded-full bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.75)] ${
+            dropEdge === "before" ? "-left-2" : "-right-2"
+          }`}
+        />
+      )}
       <div
         className={`relative overflow-hidden rounded-2xl border bg-white/60 shadow-[0_12px_35px_-24px_rgba(62,51,38,0.5)] ${
           selected
@@ -547,6 +588,37 @@ export function Gallery({
   const [deleteFailure, setDeleteFailure] = useState<CommandFailure | null>(
     null,
   );
+  const [dropTarget, setDropTarget] = useState<{
+    id: number;
+    edge: "before" | "after";
+  } | null>(null);
+  const [localOrder, setLocalOrder] = useState<number[] | null>(null);
+  const [reorderAnnouncement, setReorderAnnouncement] = useState("");
+  const draggedIdsRef = useRef<number[]>([]);
+  const announceTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setLocalOrder(null);
+  }, [generations]);
+
+  useEffect(() => {
+    return () => {
+      if (announceTimerRef.current !== null) {
+        window.clearTimeout(announceTimerRef.current);
+      }
+    };
+  }, []);
+
+  function announceReorder(message: string) {
+    setReorderAnnouncement("");
+    if (announceTimerRef.current !== null) {
+      window.clearTimeout(announceTimerRef.current);
+    }
+    announceTimerRef.current = window.setTimeout(() => {
+      setReorderAnnouncement(message);
+      announceTimerRef.current = null;
+    }, 30);
+  }
 
   useEffect(() => {
     setPage(1);
@@ -597,10 +669,50 @@ export function Gallery({
       }
       return true;
     });
-    const base = sort === "oldest" ? [...filtered].reverse() : filtered;
+    const sorted = [...filtered];
+    if (sort === "newest") {
+      sorted.sort((a, b) => {
+        if (a.createdAt !== b.createdAt) {
+          return a.createdAt < b.createdAt ? 1 : -1;
+        }
+        return b.id - a.id;
+      });
+    } else if (sort === "oldest") {
+      sorted.sort((a, b) => {
+        if (a.createdAt !== b.createdAt) {
+          return a.createdAt > b.createdAt ? 1 : -1;
+        }
+        return a.id - b.id;
+      });
+    } else if (localOrder !== null) {
+      const rank = new Map(localOrder.map((id, index) => [id, index]));
+      sorted.sort((a, b) => {
+        const ra = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+        const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+        if (ra !== rb) {
+          return ra - rb;
+        }
+        return b.id - a.id;
+      });
+    } else {
+      sorted.sort((a, b) => {
+        const aNull = a.sortOrder === null ? 0 : 1;
+        const bNull = b.sortOrder === null ? 0 : 1;
+        if (aNull !== bNull) {
+          return aNull - bNull;
+        }
+        if (a.sortOrder !== null && b.sortOrder !== null && a.sortOrder !== b.sortOrder) {
+          return a.sortOrder - b.sortOrder;
+        }
+        if (a.createdAt !== b.createdAt) {
+          return a.createdAt < b.createdAt ? 1 : -1;
+        }
+        return b.id - a.id;
+      });
+    }
     const favorites: Generation[] = [];
     const others: Generation[] = [];
-    for (const entry of base) {
+    for (const entry of sorted) {
       if (entry.isFavorite) {
         favorites.push(entry);
       } else {
@@ -608,7 +720,15 @@ export function Gallery({
       }
     }
     return [...favorites, ...others];
-  }, [generations, sort, searchQuery, filterFavorites, filterTransparent, filterEdits]);
+  }, [
+    generations,
+    sort,
+    localOrder,
+    searchQuery,
+    filterFavorites,
+    filterTransparent,
+    filterEdits,
+  ]);
   const totalPages = Math.max(
     1,
     Math.ceil(ordered.length / GALLERY_PAGE_SIZE),
@@ -691,12 +811,169 @@ export function Gallery({
       selectionActive && selectedIds.has(generation.id)
         ? [...selectedIds]
         : [generation.id];
+    draggedIdsRef.current = ids;
     const payload = ids.map((id) => ({
       id,
       binId: generations.find((entry) => entry.id === id)?.binId ?? null,
     }));
     event.dataTransfer.setData(GENERATION_DRAG_TYPE, JSON.stringify(payload));
     event.dataTransfer.effectAllowed = "move";
+  }
+
+  function handleDragEndCard() {
+    draggedIdsRef.current = [];
+    setDropTarget(null);
+  }
+
+  function acceptsCardDrag(event: DragEvent): boolean {
+    return (
+      !actionsDisabled &&
+      Array.from(event.dataTransfer.types).includes(GENERATION_DRAG_TYPE)
+    );
+  }
+
+  function handleDragOverCard(event: DragEvent, target: Generation) {
+    if (!acceptsCardDrag(event)) {
+      return;
+    }
+    const draggedIds = draggedIdsRef.current;
+    if (draggedIds.length === 0 || draggedIds.includes(target.id)) {
+      setDropTarget(null);
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const rect = event.currentTarget.getBoundingClientRect();
+    const edge: "before" | "after" =
+      event.clientX < rect.left + rect.width / 2 ? "before" : "after";
+    setDropTarget((current) =>
+      current !== null && current.id === target.id && current.edge === edge
+        ? current
+        : { id: target.id, edge },
+    );
+  }
+
+  function handleDragLeaveCard(target: Generation) {
+    setDropTarget((current) => (current?.id === target.id ? null : current));
+  }
+
+  async function persistNewOrder(nextIds: number[], announcement: string) {
+    setLocalOrder(nextIds);
+    changeSort("custom");
+    setMoveFailure(null);
+    announceReorder(announcement);
+    try {
+      await reorderGenerations(nextIds);
+      onChanged();
+    } catch (error: unknown) {
+      setLocalOrder(null);
+      setMoveFailure(describeCommandFailure(error));
+    }
+  }
+
+  async function handleDropOnCard(event: DragEvent, target: Generation) {
+    event.preventDefault();
+    const edge =
+      dropTarget?.id === target.id ? dropTarget.edge : "before";
+    setDropTarget(null);
+    const draggedIds =
+      draggedIdsRef.current.length > 0
+        ? draggedIdsRef.current
+        : [];
+    draggedIdsRef.current = [];
+    if (actionsDisabled || draggedIds.length === 0 || draggedIds.includes(target.id)) {
+      return;
+    }
+
+    const byId = new Map(generations.map((entry) => [entry.id, entry]));
+    const draggedSet = new Set(draggedIds);
+    const orderedIds = ordered.map((entry) => entry.id);
+    const movingIds = orderedIds.filter((id) => draggedSet.has(id));
+    if (movingIds.length === 0) {
+      return;
+    }
+
+    // Keep starred items grouped at the top when dragging across the boundary.
+    const remaining = orderedIds.filter((id) => !draggedSet.has(id));
+    let insertIndex = remaining.indexOf(target.id);
+    if (insertIndex === -1) {
+      return;
+    }
+    if (edge === "after") {
+      insertIndex += 1;
+    }
+
+    const firstMoving = byId.get(movingIds[0]!);
+    if (firstMoving !== undefined) {
+      const targetEntry = byId.get(target.id);
+      if (targetEntry !== undefined && firstMoving.isFavorite !== targetEntry.isFavorite) {
+        const favCount = remaining.filter((id) => byId.get(id)?.isFavorite === true).length;
+        insertIndex = favCount;
+      }
+    }
+
+    const nextVisible = [...remaining];
+    nextVisible.splice(insertIndex, 0, ...movingIds);
+
+    // If filters are active, merge the reordered visible items back with hidden items.
+    const visibleSet = new Set(nextVisible);
+    const fullIds = hasActiveFilters
+      ? [
+          ...nextVisible,
+          ...generations
+            .map((entry) => entry.id)
+            .filter((id) => !visibleSet.has(id)),
+        ]
+      : nextVisible;
+
+    const currentIds = ordered.map((entry) => entry.id);
+    if (
+      nextVisible.length === currentIds.length &&
+      nextVisible.every((id, index) => id === currentIds[index])
+    ) {
+      return;
+    }
+
+    await persistNewOrder(
+      fullIds,
+      movingIds.length === 1
+        ? `Moved image to position ${insertIndex + 1} of ${nextVisible.length}.`
+        : `Moved ${movingIds.length} images.`,
+    );
+  }
+
+  async function handleKeyboardMove(target: Generation, direction: -1 | 1) {
+    const orderedIds = ordered.map((entry) => entry.id);
+    const index = orderedIds.indexOf(target.id);
+    const swapIndex = index + direction;
+    if (index === -1 || swapIndex < 0 || swapIndex >= orderedIds.length) {
+      return;
+    }
+    const neighbor = ordered[swapIndex];
+    if (neighbor === undefined || neighbor.isFavorite !== target.isFavorite) {
+      announceReorder(
+        target.isFavorite
+          ? "Starred images stay at the top."
+          : "Unstar an image to move it below starred ones, or star this image to move it up.",
+      );
+      return;
+    }
+    const nextVisible = [...orderedIds];
+    nextVisible[index] = neighbor.id;
+    nextVisible[swapIndex] = target.id;
+    const visibleSet = new Set(nextVisible);
+    const fullIds = hasActiveFilters
+      ? [
+          ...nextVisible,
+          ...generations
+            .map((entry) => entry.id)
+            .filter((id) => !visibleSet.has(id)),
+        ]
+      : nextVisible;
+    await persistNewOrder(
+      fullIds,
+      `Moved image to position ${swapIndex + 1} of ${nextVisible.length}.`,
+    );
   }
 
   function toggleSelectPage() {
@@ -981,13 +1258,20 @@ export function Gallery({
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
-                  {option === "newest" ? "Newest" : "Oldest"}
+                  {option === "newest"
+                    ? "Newest"
+                    : option === "oldest"
+                      ? "Oldest"
+                      : "Custom"}
                 </button>
               ))}
             </div>
           </div>
         )}
       </div>
+      <span role="status" aria-live="polite" className="sr-only">
+        {reorderAnnouncement}
+      </span>
       {moveFailure !== null && (
         <div className="mb-3">
           <InlineError failure={moveFailure} />
@@ -1092,6 +1376,14 @@ export function Gallery({
             onUseReference={onUseReference}
             onBrushEdit={onBrushEdit}
             onDragStart={handleDragStart}
+            onDragEndCard={handleDragEndCard}
+            dropEdge={dropTarget?.id === generation.id ? dropTarget.edge : null}
+            onDragOverCard={handleDragOverCard}
+            onDragLeaveCard={handleDragLeaveCard}
+            onDropOnCard={(event, target) => void handleDropOnCard(event, target)}
+            onKeyboardMove={(target, direction) =>
+              void handleKeyboardMove(target, direction)
+            }
             brushDisabled={brushDisabled}
           />
         ))}

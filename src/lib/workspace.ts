@@ -55,6 +55,7 @@ export interface Generation {
   createdAt: string;
   binId: number | null;
   parentId: number | null;
+  sortOrder: number | null;
   references: string[];
   loras: GenerationLora[];
 }
@@ -225,6 +226,10 @@ export async function deleteGeneration(
   input: DeleteGenerationInput,
 ): Promise<DeleteGenerationResult> {
   return invoke<DeleteGenerationResult>("delete_generation", { input });
+}
+
+export async function reorderGenerations(ids: number[]): Promise<void> {
+  return invoke<void>("reorder_generations", { ids });
 }
 
 export async function batchMoveGenerations(
