@@ -40,8 +40,17 @@ export interface ModelDownloadEvent {
   message: string | null;
 }
 
+export interface FolderDiskSpace {
+  availableBytes: number | null;
+  requiredBytes: number;
+}
+
 export async function getModelPlan(): Promise<ModelPlan> {
   return invoke<ModelPlan>("get_model_plan");
+}
+
+export async function getFolderDiskSpace(path: string): Promise<FolderDiskSpace> {
+  return invoke<FolderDiskSpace>("get_folder_disk_space", { path });
 }
 
 export async function downloadModels(): Promise<ModelPlan> {

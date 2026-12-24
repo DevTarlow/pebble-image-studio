@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 
 import {
   describeCommandFailure,
   type CommandFailure,
 } from "../../lib/errors";
+import { formatBytes } from "../../lib/format";
+import { getFolderDiskSpace, type FolderDiskSpace } from "../../lib/models";
 import {
   PRIMARY_BUTTON,
   SECONDARY_BUTTON,
@@ -33,7 +35,25 @@ export function FoldersStep({
 }) {
   const [busyTarget, setBusyTarget] = useState<BusyTarget>(null);
   const [failure, setFailure] = useState<CommandFailure | null>(null);
+  const [diskSpace, setDiskSpace] = useState<FolderDiskSpace | null>(null);
   const busy = busyTarget !== null;
+
+  useEffect(() => {
+    let alive = true;
+    setDiskSpace(null);
+    void getFolderDiskSpace(setup.modelsPath)
+      .then((info) => {
+        if (alive) {
+          setDiskSpace(info);
+        }
+      })
+      .catch(() => {
+        // Optional hint; Step 3 enforces exact free space before downloading.
+      });
+    return () => {
+      alive = false;
+    };
+  }, [setup.modelsPath]);
 
   async function chooseWorkspace() {
     if (busy) {
@@ -127,6 +147,7 @@ export function FoldersStep({
           title="Large model files"
           description="Defaults to the app-data folder. Pick another drive if your system drive is small."
           path={setup.modelsPath}
+          diskSpace={diskSpace}
           buttonLabel="Change folder"
           busy={busyTarget === "models"}
           disabled={busy}
@@ -163,6 +184,7 @@ function FolderCard({
   description,
   path,
   emptyText,
+  diskSpace,
   buttonLabel,
   busy,
   disabled,
@@ -174,11 +196,17 @@ function FolderCard({
   description: string;
   path: string | null;
   emptyText?: string;
+  diskSpace?: FolderDiskSpace | null;
   buttonLabel: string;
   busy: boolean;
   disabled: boolean;
   onChoose: () => void;
 }) {
+  const lowSpace =
+    diskSpace !== null &&
+    diskSpace !== undefined &&
+    diskSpace.availableBytes !== null &&
+    diskSpace.availableBytes < diskSpace.requiredBytes;
   return (
     <section
       aria-labelledby={titleId}
@@ -213,6 +241,21 @@ function FolderCard({
       >
         {path ?? emptyText}
       </p>
+      {diskSpace !== null &&
+        diskSpace !== undefined &&
+        diskSpace.availableBytes !== null && (
+          <p
+            className={`surface-enter mt-2 text-xs font-medium tabular-nums ${
+              lowSpace ? "text-amber-800" : "text-slate-500"
+            }`}
+          >
+            {formatBytes(diskSpace.availableBytes)} free on this drive · pack
+            needs about {formatBytes(diskSpace.requiredBytes)}
+            {lowSpace
+              ? " (choose a larger drive, unless models are already stored here)"
+              : ""}
+          </p>
+        )}
     </section>
   );
 }

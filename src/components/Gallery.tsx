@@ -14,8 +14,11 @@ import { GENERATION_DRAG_TYPE, joinPath } from "../lib/studio";
 import {
   batchDeleteGenerations,
   batchMoveGenerations,
+  deleteGeneration,
   ensureGenerationThumbnail,
+  openWorkspaceFolder,
   reorderGenerations,
+  revealWorkspaceFile,
   updateGeneration,
   type Bin,
   type Generation,
@@ -114,6 +117,7 @@ function GalleryCard({
   onBrushEdit,
   onDragStart,
   onDragEndCard,
+  onContextMenuCard,
   dropEdge,
   onDragOverCard,
   onDragLeaveCard,
@@ -137,6 +141,7 @@ function GalleryCard({
   onBrushEdit: (generation: Generation) => void;
   onDragStart: (event: DragEvent, generation: Generation) => void;
   onDragEndCard: () => void;
+  onContextMenuCard: (event: React.MouseEvent, generation: Generation) => void;
   dropEdge: "before" | "after" | null;
   onDragOverCard: (event: DragEvent, generation: Generation) => void;
   onDragLeaveCard: (generation: Generation) => void;
@@ -240,6 +245,7 @@ function GalleryCard({
       onDragOver={(event) => onDragOverCard(event, generation)}
       onDragLeave={() => onDragLeaveCard(generation)}
       onDrop={(event) => onDropOnCard(event, generation)}
+      onContextMenu={(event) => onContextMenuCard(event, generation)}
       onKeyDown={(event) => {
         if (actionsDisabled || !event.altKey) {
           return;
@@ -604,8 +610,50 @@ export function Gallery({
   } | null>(null);
   const [localOrder, setLocalOrder] = useState<number[] | null>(null);
   const [reorderAnnouncement, setReorderAnnouncement] = useState("");
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    generation: Generation;
+  } | null>(null);
   const draggedIdsRef = useRef<number[]>([]);
   const announceTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (contextMenu === null) {
+      return;
+    }
+    const close = () => setContextMenu(null);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setContextMenu(null);
+      }
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("blur", close);
+    };
+  }, [contextMenu]);
+
+  function openContextMenu(event: React.MouseEvent, target: Generation) {
+    event.preventDefault();
+    const menuWidth = 196;
+    const menuHeight = 290;
+    const x = Math.min(event.clientX, window.innerWidth - menuWidth - 8);
+    const y = Math.min(event.clientY, window.innerHeight - menuHeight - 8);
+    setContextMenu({
+      x: Math.max(8, x),
+      y: Math.max(8, y),
+      generation: target,
+    });
+  }
 
   useEffect(() => {
     setLocalOrder(null);
@@ -1286,6 +1334,11 @@ export function Gallery({
                   type="button"
                   aria-pressed={sort === option}
                   onClick={() => changeSort(option)}
+                  title={
+                    option === "custom"
+                      ? "Custom order — drag images or press Alt+Arrow keys to reorder"
+                      : undefined
+                  }
                   className={`btn-press h-7 rounded-full px-2.5 text-[11px] font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 ${
                     sort === option
                       ? "bg-slate-900 text-slate-50"
@@ -1300,6 +1353,26 @@ export function Gallery({
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              onClick={() => void openWorkspaceFolder()}
+              aria-label="Open workspace folder"
+              title="Open workspace folder"
+              className="btn-press flex size-8 items-center justify-center rounded-full border border-slate-300/80 bg-white/70 text-slate-500 hover:border-slate-400 hover:bg-white hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                className="size-4"
+              >
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+              </svg>
+            </button>
           </div>
         )}
       </div>
@@ -1414,6 +1487,7 @@ export function Gallery({
             onBrushEdit={onBrushEdit}
             onDragStart={handleDragStart}
             onDragEndCard={handleDragEndCard}
+            onContextMenuCard={openContextMenu}
             dropEdge={dropTarget?.id === generation.id ? dropTarget.edge : null}
             onDragOverCard={handleDragOverCard}
             onDragLeaveCard={handleDragLeaveCard}
@@ -1475,6 +1549,126 @@ export function Gallery({
             >
               <path d="M9 6l6 6-6 6" />
             </svg>
+          </button>
+        </div>
+      )}
+
+      {contextMenu !== null && (
+        <div
+          role="menu"
+          aria-label="Image actions"
+          style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
+          onPointerDown={(event) => event.stopPropagation()}
+          className="surface-enter fixed z-50 w-48 rounded-2xl border border-slate-200 bg-raised p-1.5 text-xs shadow-[0_18px_45px_-16px_rgba(30,22,12,0.45)]"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.generation;
+              setContextMenu(null);
+              onOpen(target);
+            }}
+            className="flex w-full items-center rounded-xl px-3 py-2 text-left font-medium text-slate-800 hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
+          >
+            Open details
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.generation;
+              setContextMenu(null);
+              void copyImageFileToClipboard(workspacePath, target.filename);
+            }}
+            className="flex w-full items-center rounded-xl px-3 py-2 text-left text-slate-700 hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
+          >
+            Copy image
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={actionsDisabled}
+            onClick={() => {
+              const target = contextMenu.generation;
+              setContextMenu(null);
+              onReusePrompt(target);
+            }}
+            className="flex w-full items-center rounded-xl px-3 py-2 text-left text-slate-700 hover:bg-slate-100 focus:bg-slate-100 focus:outline-none disabled:opacity-40"
+          >
+            Reuse prompt
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={actionsDisabled || referenceLimitReached}
+            onClick={() => {
+              const target = contextMenu.generation;
+              setContextMenu(null);
+              onUseReference(target);
+            }}
+            className="flex w-full items-center rounded-xl px-3 py-2 text-left text-slate-700 hover:bg-slate-100 focus:bg-slate-100 focus:outline-none disabled:opacity-40"
+          >
+            Use as reference
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={actionsDisabled || brushDisabled}
+            onClick={() => {
+              const target = contextMenu.generation;
+              setContextMenu(null);
+              onBrushEdit(target);
+            }}
+            className="flex w-full items-center rounded-xl px-3 py-2 text-left text-slate-700 hover:bg-slate-100 focus:bg-slate-100 focus:outline-none disabled:opacity-40"
+          >
+            Brush edit
+          </button>
+          <div className="my-1 h-px bg-slate-200/80" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.generation;
+              setContextMenu(null);
+              void toggleFavorite(target);
+            }}
+            className="flex w-full items-center rounded-xl px-3 py-2 text-left text-slate-700 hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
+          >
+            {contextMenu.generation.isFavorite ? "Unstar image" : "Star image"}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.generation;
+              setContextMenu(null);
+              void revealWorkspaceFile(target.filename);
+            }}
+            className="flex w-full items-center rounded-xl px-3 py-2 text-left text-slate-700 hover:bg-slate-100 focus:bg-slate-100 focus:outline-none"
+          >
+            Reveal in folder
+          </button>
+          <div className="my-1 h-px bg-slate-200/80" />
+          <button
+            type="button"
+            role="menuitem"
+            disabled={actionsDisabled}
+            onClick={() => {
+              const target = contextMenu.generation;
+              setContextMenu(null);
+              void deleteGeneration({ id: target.id, deleteFile: true })
+                .then(() => {
+                  announceReorder("Moved image to Trash.");
+                  onChanged();
+                })
+                .catch((error: unknown) =>
+                  setMoveFailure(describeCommandFailure(error)),
+                );
+            }}
+            className="flex w-full items-center rounded-xl px-3 py-2 text-left text-red-700 hover:bg-red-50 focus:bg-red-50 focus:outline-none disabled:opacity-40"
+          >
+            Move to Trash
           </button>
         </div>
       )}

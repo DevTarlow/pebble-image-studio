@@ -513,7 +513,23 @@ async fn download_models(
 }
 
 #[tauri::command]
+async fn get_folder_disk_space(path: String) -> Result<models::FolderDiskSpace, CommandError> {
+    let target = PathBuf::from(path);
+    tokio::task::spawn_blocking(move || models::folder_disk_space(&target))
+        .await
+        .map_err(|_| {
+            CommandError::new(
+                "diskSpaceTask",
+                "We couldn't check free disk space.",
+                Some("Try choosing the folder again.".to_string()),
+            )
+        })?
+        .map_err(CommandError::from)
+}
+
+#[tauri::command]
 async fn complete_onboarding(
+    app: AppHandle,
     workspace: State<'_, WorkspaceManager>,
     sidecar: State<'_, SidecarManager>,
     gate: State<'_, GenerationGate>,
@@ -532,9 +548,12 @@ async fn complete_onboarding(
         ));
     }
 
-    generation::smoke_test(&workspace, &sidecar, &gate)
-        .await
-        .map_err(CommandError::from)?;
+    let event_app = app.clone();
+    generation::smoke_test(&workspace, &sidecar, &gate, move |progress| {
+        let _ = event_app.emit("onboarding-smoke-progress", progress);
+    })
+    .await
+    .map_err(CommandError::from)?;
 
     run_workspace_task(move || workspace.complete_onboarding()).await
 }
@@ -1066,6 +1085,7 @@ pub fn run() {
             inspect_models_folder,
             change_models_folder,
             get_model_plan,
+            get_folder_disk_space,
             download_models,
             cancel_model_download,
             get_memory_status,

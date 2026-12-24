@@ -725,11 +725,15 @@ where
 /// Loads the installed pack, completes one small generation, and releases the
 /// engine. Onboarding only succeeds after this passes, so a machine that
 /// cannot run the model is not presented as ready.
-pub async fn smoke_test(
+pub async fn smoke_test<F>(
     workspace: &WorkspaceManager,
     sidecar: &SidecarManager,
     gate: &GenerationGate,
-) -> Result<(), GenerationError> {
+    on_progress: F,
+) -> Result<(), GenerationError>
+where
+    F: Fn(GenerationProgressEvent) + Send + Sync + 'static,
+{
     let _permit = gate.try_start().ok_or(GenerationError::Busy)?;
 
     let report = tokio::task::spawn_blocking(hardware::probe)
@@ -762,16 +766,28 @@ pub async fn smoke_test(
         max_vram_bytes: vram_cap_bytes,
     };
 
+    on_progress(GenerationProgressEvent {
+        job_id: None,
+        stage: "starting".to_string(),
+        detail: Some("Loading the model pack into memory…".to_string()),
+        pass: None,
+        completed: None,
+        total: None,
+        unit: None,
+        elapsed_ms: None,
+        message: None,
+        preview_data_url: None,
+    });
+
     let outcome = async {
         let _lease = sidecar.acquire_generation();
         let log_marker = sidecar.log_marker();
         let base_url = sidecar.ensure_running(launch_config).await?;
         let client = SdClient::new(base_url)?;
         let request = build_smoke_request();
-        let progress = |_event: GenerationProgressEvent| {};
         let active_job = ActiveJob::default();
 
-        let bytes = match run_image_job(&client, &request, &progress, &active_job).await {
+        let bytes = match run_image_job(&client, &request, &on_progress, &active_job).await {
             Ok(bytes) => bytes,
             Err(error) => {
                 let sidecar = sidecar.clone();

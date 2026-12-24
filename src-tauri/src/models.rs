@@ -628,6 +628,31 @@ fn required_download_bytes(models_dir: &Path, selected: &[&ModelSpec]) -> Result
     Ok(required)
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderDiskSpace {
+    pub available_bytes: Option<u64>,
+    pub required_bytes: u64,
+}
+
+pub fn folder_disk_space(path: &Path) -> Result<FolderDiskSpace, ModelsError> {
+    let manifest = load_manifest()?;
+    let selected = select_pack(&manifest)?;
+    let required_bytes = selected.iter().map(|spec| spec.size_bytes).sum();
+    let mut probe = path;
+    while !probe.exists() {
+        match probe.parent() {
+            Some(parent) => probe = parent,
+            None => break,
+        }
+    }
+    let available_bytes = available_disk_space(probe);
+    Ok(FolderDiskSpace {
+        available_bytes,
+        required_bytes,
+    })
+}
+
 fn available_disk_space(models_dir: &Path) -> Option<u64> {
     // dunce avoids Windows' `\\?\` canonical prefix, which would not match
     // the drive-letter mount points returned by sysinfo.

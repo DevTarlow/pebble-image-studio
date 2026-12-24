@@ -1,10 +1,12 @@
 import { useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 
 import { useModelInstall } from "../../hooks/useModelInstall";
 import {
   describeCommandFailure,
   type CommandFailure,
 } from "../../lib/errors";
+import type { GenerationProgressEvent } from "../../lib/generation";
 import {
   PRIMARY_BUTTON,
   SECONDARY_BUTTON,
@@ -28,6 +30,7 @@ export function DownloadStep({
     null,
   );
   const [finishing, setFinishing] = useState(false);
+  const [smokeStage, setSmokeStage] = useState<string | null>(null);
   const {
     plan,
     loadFailure,
@@ -46,15 +49,50 @@ export function DownloadStep({
     }
 
     setFinishing(true);
+    setSmokeStage("Starting engine…");
     setFinishFailure(null);
 
+    let unlisten: (() => void) | null = null;
     try {
+      unlisten = await listen<GenerationProgressEvent>(
+        "onboarding-smoke-progress",
+        (event) => {
+          const p = event.payload;
+          switch (p.stage) {
+            case "starting":
+              setSmokeStage("Loading the model pack into memory…");
+              break;
+            case "conditioning":
+              setSmokeStage("Encoding test prompt…");
+              break;
+            case "sampling":
+              setSmokeStage(
+                p.completed !== null && p.total !== null
+                  ? `Generating test image · step ${p.completed} of ${p.total}…`
+                  : "Generating test image…",
+              );
+              break;
+            case "vae_decode":
+              setSmokeStage("Decoding test image…");
+              break;
+            case "encoding":
+              setSmokeStage("Verifying output PNG and cleaning up…");
+              break;
+            default:
+              setSmokeStage("Running startup check…");
+          }
+        },
+      );
       const completed = await completeOnboarding();
       setFinishing(false);
+      setSmokeStage(null);
       onFinished(completed);
     } catch (error: unknown) {
       setFinishFailure(describeCommandFailure(error));
       setFinishing(false);
+      setSmokeStage(null);
+    } finally {
+      unlisten?.();
     }
   }
 
@@ -111,7 +149,7 @@ export function DownloadStep({
                 />
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium text-amber-950">
-                    Running startup smoke test
+                    {smokeStage ?? "Running startup smoke test"}
                   </p>
                   <p className="mt-1 text-xs leading-5 text-amber-900/80">
                     Loading the model, encoding a prompt, and generating one

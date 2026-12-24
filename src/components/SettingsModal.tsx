@@ -394,10 +394,18 @@ function IdleUnloadSelector({
   );
 }
 
-function LiveMemoryDiagnostics() {
+function LiveMemoryDiagnostics({
+  gpuName,
+  profileLabel,
+}: {
+  gpuName: string | null;
+  profileLabel: string;
+}) {
   const [memory, setMemory] = useState<MemoryStatus | null>(null);
   const [logError, setLogError] = useState<CommandFailure | null>(null);
   const [openingLog, setOpeningLog] = useState(false);
+  const [copiedDiag, setCopiedDiag] = useState(false);
+  const copyTimer = useRef<number | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -412,6 +420,9 @@ function LiveMemoryDiagnostics() {
       });
     return () => {
       alive = false;
+      if (copyTimer.current !== null) {
+        window.clearTimeout(copyTimer.current);
+      }
     };
   }, []);
 
@@ -424,6 +435,38 @@ function LiveMemoryDiagnostics() {
       setLogError(describeCommandFailure(error));
     } finally {
       setOpeningLog(false);
+    }
+  }
+
+  async function handleCopyDiagnostics() {
+    const freeVram =
+      memory?.freeVramBytes != null
+        ? `${formatGiB(bytesToGiB(memory.freeVramBytes))} GB`
+        : "Unavailable";
+    const availRam =
+      memory?.availableRamBytes != null
+        ? `${formatGiB(bytesToGiB(memory.availableRamBytes))} GB`
+        : "Unavailable";
+    const lines = [
+      `Pebble Image Studio v${APP_VERSION}`,
+      `Platform: ${navigator.platform || "Unknown"}`,
+      `GPU: ${gpuName ?? "None detected"}`,
+      `Profile: ${profileLabel}`,
+      `Free VRAM: ${freeVram}`,
+      `Available RAM: ${availRam}`,
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      setCopiedDiag(true);
+      if (copyTimer.current !== null) {
+        window.clearTimeout(copyTimer.current);
+      }
+      copyTimer.current = window.setTimeout(() => {
+        setCopiedDiag(false);
+        copyTimer.current = null;
+      }, 2200);
+    } catch {
+      // Clipboard write unavailable; ignore quietly.
     }
   }
 
@@ -447,14 +490,24 @@ function LiveMemoryDiagnostics() {
           </strong>
         </span>
       </div>
-      <button
-        type="button"
-        disabled={openingLog}
-        onClick={() => void handleOpenLog()}
-        className="inline-flex h-8 items-center justify-center rounded-full border border-slate-300/80 bg-white/80 px-3 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
-      >
-        {openingLog ? "Opening…" : "Open engine log"}
-      </button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => void handleCopyDiagnostics()}
+          title="Copy hardware and memory summary for bug reports (no prompts or images)"
+          className="btn-press inline-flex h-8 items-center justify-center rounded-full border border-slate-300/80 bg-white/80 px-3 text-xs font-medium text-slate-700 hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600"
+        >
+          {copiedDiag ? "Copied!" : "Copy diagnostics"}
+        </button>
+        <button
+          type="button"
+          disabled={openingLog}
+          onClick={() => void handleOpenLog()}
+          className="btn-press inline-flex h-8 items-center justify-center rounded-full border border-slate-300/80 bg-white/80 px-3 text-xs font-medium text-slate-700 hover:border-slate-400 hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+        >
+          {openingLog ? "Opening…" : "Open engine log"}
+        </button>
+      </div>
       {logError !== null && (
         <div className="w-full">
           <InlineError failure={logError} />
@@ -926,7 +979,10 @@ export function SettingsModal({
               <p className="mt-1 text-xs text-slate-600">
                 {gpuName ?? "No supported GPU detected"} · {profile.label}
               </p>
-              <LiveMemoryDiagnostics />
+              <LiveMemoryDiagnostics
+                gpuName={gpuName}
+                profileLabel={profile.label}
+              />
               <ThemeSelector />
               <IdleUnloadSelector onChanged={onIdleUnloadMinutesChanged} />
             </div>
