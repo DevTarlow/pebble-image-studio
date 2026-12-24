@@ -1,6 +1,47 @@
 import { invoke } from "@tauri-apps/api/core";
 
 import type { ModelPlan } from "./models";
+import { applyThemePreference } from "./theme";
+
+const SIMULATE_MODEL_DOWNLOAD_KEY = "pebble:simulate-model-download";
+const CLIENT_PREF_STORAGE_KEYS = [
+  "pebble:gallery-size",
+  "pebble:gallery-sort",
+  "pebble:promptbar-open",
+  "pebble:draft",
+  "pebble:prompt-history",
+] as const;
+
+export function isModelDownloadSimulated(): boolean {
+  try {
+    return window.localStorage.getItem(SIMULATE_MODEL_DOWNLOAD_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setModelDownloadSimulated(enabled: boolean): void {
+  try {
+    if (enabled) {
+      window.localStorage.setItem(SIMULATE_MODEL_DOWNLOAD_KEY, "1");
+    } else {
+      window.localStorage.removeItem(SIMULATE_MODEL_DOWNLOAD_KEY);
+    }
+  } catch {
+    // Storage may be unavailable; ignore quietly.
+  }
+}
+
+export function clearClientPreferences(): void {
+  for (const key of CLIENT_PREF_STORAGE_KEYS) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Storage may be unavailable; ignore quietly.
+    }
+  }
+  applyThemePreference("system");
+}
 
 export interface WorkspaceInfo {
   path: string;
@@ -167,6 +208,10 @@ export async function changeModelsFolder(
 
 export async function completeOnboarding(): Promise<WorkspaceSnapshot> {
   return invoke<WorkspaceSnapshot>("complete_onboarding");
+}
+
+export async function resetApp(): Promise<WorkspaceSnapshot> {
+  return invoke<WorkspaceSnapshot>("reset_app");
 }
 
 export async function listBins(): Promise<Bin[]> {

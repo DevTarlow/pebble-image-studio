@@ -670,6 +670,29 @@ impl WorkspaceManager {
         Ok(snapshot_of(&state, &self.inner.default_models_dir))
     }
 
+    pub fn reset_for_onboarding(&self) -> Result<WorkspaceSnapshot, WorkspaceError> {
+        let mut state = self.lock()?;
+        self.ensure_restored(&mut state);
+        let previous = self.read_settings().unwrap_or_default();
+
+        let next_settings = Settings {
+            workspace_path: None,
+            models_path: previous.models_path,
+            onboarding_completed: false,
+            advanced: AdvancedSettings::default(),
+            idle_unload_minutes: DEFAULT_IDLE_UNLOAD_MINUTES,
+            window: previous.window,
+        };
+        self.write_settings(&next_settings)?;
+
+        state.workspace = None;
+        state.models_path = next_settings.models_path;
+        state.onboarding_complete = false;
+        state.notice = None;
+        state.restored = true;
+        Ok(snapshot_of(&state, &self.inner.default_models_dir))
+    }
+
     pub fn advanced_settings(&self) -> Result<AdvancedSettings, WorkspaceError> {
         let mut state = self.lock()?;
         self.ensure_restored(&mut state);
@@ -2720,6 +2743,79 @@ mod tests {
             manager.complete_onboarding(),
             Err(WorkspaceError::NoWorkspace)
         ));
+    }
+
+    #[test]
+    fn reset_for_onboarding_clears_setup_and_preserves_models_path_and_window() {
+        let fixture = Fixture::new();
+        let custom_models = fixture._temporary.path().join("custom-models");
+        fs::create_dir_all(&custom_models).expect("create custom models folder");
+
+        fixture
+            .manager
+            .set_models_folder(custom_models.to_str().expect("UTF-8 path"))
+            .expect("set models folder");
+        fixture
+            .manager
+            .update_advanced_settings(AdvancedSettings {
+                vram_cap_gib: Some(9.5),
+                endpoint_url: Some("http://127.0.0.1:7860".to_string()),
+            })
+            .expect("update advanced");
+        fixture
+            .manager
+            .set_idle_unload_minutes(15)
+            .expect("set idle unload");
+        let saved_window = WindowState {
+            width: 1400,
+            height: 900,
+            x: Some(40),
+            y: Some(60),
+            maximized: false,
+        };
+        fixture
+            .manager
+            .set_window_state(saved_window.clone())
+            .expect("set window state");
+        fixture
+            .manager
+            .complete_onboarding()
+            .expect("complete onboarding");
+
+        let reset = fixture
+            .manager
+            .reset_for_onboarding()
+            .expect("reset for onboarding");
+        assert!(reset.workspace.is_none());
+        assert!(!reset.onboarding_completed);
+        assert!(reset.notice.is_none());
+        assert_eq!(PathBuf::from(&reset.models_path), custom_models);
+        assert_eq!(
+            fixture.manager.advanced_settings().expect("advanced"),
+            AdvancedSettings::default()
+        );
+        assert_eq!(
+            fixture.manager.idle_unload_minutes().expect("idle"),
+            DEFAULT_IDLE_UNLOAD_MINUTES
+        );
+        assert_eq!(
+            fixture.manager.window_state().expect("window"),
+            Some(saved_window.clone())
+        );
+
+        let restored = WorkspaceManager::new(
+            fixture.settings_path.clone(),
+            fixture.default_models_dir.clone(),
+        );
+        let restored_snapshot = restored.snapshot().expect("restore snapshot");
+        assert!(restored_snapshot.workspace.is_none());
+        assert!(!restored_snapshot.onboarding_completed);
+        assert_eq!(
+            PathBuf::from(&restored_snapshot.models_path),
+            custom_models
+        );
+        assert_eq!(restored.window_state().expect("window"), Some(saved_window));
+        assert!(fixture.root.join("studio.db").exists());
     }
 
     #[test]

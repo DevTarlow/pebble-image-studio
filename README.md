@@ -146,6 +146,7 @@ It hides itself again the next time you open Settings.
 
 - **VRAM cap override** replaces the default `--max-vram` limit. The engine still launches with `--auto-fit on`, `--flash-attn auto`, `--vae-tiling`, and a hard cap, clamped to live free VRAM minus a 2 GiB safety reserve on every launch.
 - **Custom endpoint** sends generation requests to an `sd-server`-compatible endpoint you provide. Local model checks, downloads, VRAM guardrails, and LoRA attachments are skipped in this mode. The server needs to run a compatible Qwen-Image 2.1 model and handle its own VRAM. Prompts and reference images go to the address you enter, so stick to a trusted local endpoint.
+- **Reset app** returns Pebble to first-run onboarding as a new user for dev testing. It clears saved workspace selection, advanced overrides, the idle timeout, and UI preferences while keeping your workspace PNGs, `studio.db`, models folder path, and downloaded model files untouched. Onboarding simulates the model download step (including Pause/Resume) so you don't have to download models again, then runs the normal startup check when you finish.
 
 Changing either stops the built-in engine so the new setting applies on your next generation. Both are saved in `settings.json` with your workspace and models folder choices.
 

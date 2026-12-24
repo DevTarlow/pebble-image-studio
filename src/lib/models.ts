@@ -68,3 +68,15 @@ export function listenForModelDownloads(
     listener(event.payload);
   });
 }
+
+export function toSimulatedModelPlan(plan: ModelPlan): ModelPlan {
+  return {
+    ...plan,
+    allReady: false,
+    files: plan.files.map((file) => ({
+      ...file,
+      status: "missing",
+      availableBytes: 0,
+    })),
+  };
+}

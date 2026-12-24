@@ -2,7 +2,10 @@ import { useState } from "react";
 
 import { useHardwareProbe } from "../../hooks/useHardwareProbe";
 import { CARD } from "../../lib/ui";
-import type { WorkspaceSnapshot } from "../../lib/workspace";
+import {
+  isModelDownloadSimulated,
+  type WorkspaceSnapshot,
+} from "../../lib/workspace";
 import { StudioShell } from "../StudioShell";
 import { DownloadStep } from "./DownloadStep";
 import { FoldersStep } from "./FoldersStep";
@@ -24,6 +27,7 @@ export function OnboardingWizard({
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [stepDir, setStepDir] = useState<-1 | 1>(1);
   const [setup, setSetup] = useState(initialSetup);
+  const [simulatedModels] = useState(() => isModelDownloadSimulated());
   const hardware = useHardwareProbe();
 
   function goToStep(next: 1 | 2 | 3) {
@@ -35,7 +39,7 @@ export function OnboardingWizard({
     <StudioShell
       headerAside={
         <span className="rounded-full border border-slate-300/80 bg-white/50 px-3 py-1 text-xs font-medium tracking-wide text-slate-600">
-          First-time setup
+          {simulatedModels ? "First-time setup · Simulated models" : "First-time setup"}
         </span>
       }
       footerText="Setup checks and downloads run locally."
@@ -122,6 +126,7 @@ export function OnboardingWizard({
               {step === 3 && (
                 <DownloadStep
                   setup={setup}
+                  simulated={simulatedModels}
                   onBack={() => goToStep(2)}
                   onFinished={(completed) => {
                     setSetup(completed);

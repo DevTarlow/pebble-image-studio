@@ -9,11 +9,22 @@ import {
   downloadModels,
   getModelPlan,
   listenForModelDownloads,
+  toSimulatedModelPlan,
   type ModelDownloadEvent,
   type ModelPlan,
 } from "../lib/models";
 
-export function useModelInstall(pathKey: string) {
+const SIMULATED_TICK_MS = 80;
+const SIMULATED_FILE_DURATION_MS = 2200;
+const SIMULATED_VERIFY_MS = 450;
+
+function waitFor(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
+export function useModelInstall(pathKey: string, simulated = false) {
   const [plan, setPlan] = useState<ModelPlan | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailure, setLoadFailure] = useState<CommandFailure | null>(null);
@@ -26,6 +37,7 @@ export function useModelInstall(pathKey: string) {
   const [pausing, setPausing] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const downloadActive = useRef(false);
+  const simulatedCancelled = useRef(false);
   const unlistenRef = useRef<(() => void) | null>(null);
   const mounted = useRef(true);
 
@@ -33,6 +45,7 @@ export function useModelInstall(pathKey: string) {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      simulatedCancelled.current = true;
       unlistenRef.current?.();
       unlistenRef.current = null;
     };
@@ -40,6 +53,7 @@ export function useModelInstall(pathKey: string) {
 
   useEffect(() => {
     let active = true;
+    simulatedCancelled.current = true;
     setPlan(null);
     setLoading(true);
     setLoadFailure(null);
@@ -49,7 +63,7 @@ export function useModelInstall(pathKey: string) {
     getModelPlan()
       .then((loaded) => {
         if (active) {
-          setPlan(loaded);
+          setPlan(simulated ? toSimulatedModelPlan(loaded) : loaded);
         }
       })
       .catch((error: unknown) => {
@@ -66,7 +80,7 @@ export function useModelInstall(pathKey: string) {
     return () => {
       active = false;
     };
-  }, [pathKey, loadAttempt]);
+  }, [pathKey, loadAttempt, simulated]);
 
   function applyDownloadEvent(event: ModelDownloadEvent) {
     if (!downloadActive.current) {
@@ -78,17 +92,19 @@ export function useModelInstall(pathKey: string) {
         if (current === null) {
           return current;
         }
+        const files = current.files.map((file) =>
+          file.id === event.id
+            ? {
+                ...file,
+                status: "ready" as const,
+                availableBytes: file.sizeBytes,
+              }
+            : file,
+        );
         return {
           ...current,
-          files: current.files.map((file) =>
-            file.id === event.id
-              ? {
-                  ...file,
-                  status: "ready" as const,
-                  availableBytes: file.sizeBytes,
-                }
-              : file,
-          ),
+          files,
+          allReady: files.length > 0 && files.every((file) => file.status === "ready"),
         };
       });
       setActivity((current) => {
@@ -102,6 +118,134 @@ export function useModelInstall(pathKey: string) {
     setActivity((current) => ({ ...current, [event.id]: event }));
   }
 
+  async function runSimulatedDownload(initialPlan: ModelPlan) {
+    simulatedCancelled.current = false;
+    try {
+      for (const file of initialPlan.files) {
+        if (file.status === "ready") {
+          continue;
+        }
+        if (simulatedCancelled.current || !mounted.current) {
+          return;
+        }
+
+        const totalBytes = file.sizeBytes;
+        let currentBytes = Math.min(totalBytes, Math.max(0, file.availableBytes));
+
+        applyDownloadEvent({
+          id: file.id,
+          fileName: file.fileName,
+          status: "starting",
+          downloadedBytes: currentBytes,
+          totalBytes,
+          speedBytesPerSecond: 0,
+          etaSeconds: null,
+          message: null,
+        });
+
+        const remainingBytes = Math.max(0, totalBytes - currentBytes);
+        const ticks = Math.max(1, Math.round(SIMULATED_FILE_DURATION_MS / SIMULATED_TICK_MS));
+        const bytesPerTick = remainingBytes / ticks;
+        const speedBytesPerSecond = (bytesPerTick * 1000) / SIMULATED_TICK_MS;
+
+        for (let tick = 1; tick <= ticks; tick += 1) {
+          await waitFor(SIMULATED_TICK_MS);
+          if (simulatedCancelled.current || !mounted.current) {
+            setPlan((current) => {
+              if (current === null) {
+                return current;
+              }
+              return {
+                ...current,
+                files: current.files.map((entry) =>
+                  entry.id === file.id
+                    ? {
+                        ...entry,
+                        status: currentBytes > 0 ? "partial" : "missing",
+                        availableBytes: Math.round(currentBytes),
+                      }
+                    : entry,
+                ),
+              };
+            });
+            return;
+          }
+
+          currentBytes =
+            tick === ticks
+              ? totalBytes
+              : Math.min(totalBytes, currentBytes + bytesPerTick);
+          const etaSeconds =
+            speedBytesPerSecond > 0
+              ? Math.max(0, Math.ceil((totalBytes - currentBytes) / speedBytesPerSecond))
+              : null;
+
+          applyDownloadEvent({
+            id: file.id,
+            fileName: file.fileName,
+            status: "downloading",
+            downloadedBytes: Math.round(currentBytes),
+            totalBytes,
+            speedBytesPerSecond,
+            etaSeconds,
+            message: null,
+          });
+        }
+
+        applyDownloadEvent({
+          id: file.id,
+          fileName: file.fileName,
+          status: "verifying",
+          downloadedBytes: totalBytes,
+          totalBytes,
+          speedBytesPerSecond: 0,
+          etaSeconds: null,
+          message: null,
+        });
+
+        await waitFor(SIMULATED_VERIFY_MS);
+        if (simulatedCancelled.current || !mounted.current) {
+          setPlan((current) => {
+            if (current === null) {
+              return current;
+            }
+            return {
+              ...current,
+              files: current.files.map((entry) =>
+                entry.id === file.id
+                  ? {
+                      ...entry,
+                      status: "partial",
+                      availableBytes: totalBytes,
+                    }
+                  : entry,
+              ),
+            };
+          });
+          return;
+        }
+
+        applyDownloadEvent({
+          id: file.id,
+          fileName: file.fileName,
+          status: "ready",
+          downloadedBytes: totalBytes,
+          totalBytes,
+          speedBytesPerSecond: 0,
+          etaSeconds: null,
+          message: null,
+        });
+      }
+    } finally {
+      downloadActive.current = false;
+      if (mounted.current) {
+        setActivity({});
+        setDownloading(false);
+        setPausing(false);
+      }
+    }
+  }
+
   async function startDownload() {
     if (downloading || plan === null) {
       return;
@@ -111,6 +255,11 @@ export function useModelInstall(pathKey: string) {
     downloadActive.current = true;
     setDownloadFailure(null);
     setActivity({});
+
+    if (simulated) {
+      await runSimulatedDownload(plan);
+      return;
+    }
 
     try {
       unlistenRef.current = await listenForModelDownloads(applyDownloadEvent);
@@ -150,12 +299,16 @@ export function useModelInstall(pathKey: string) {
       return;
     }
     setPausing(true);
+    if (simulated) {
+      simulatedCancelled.current = true;
+      return;
+    }
     try {
       await cancelModelDownload();
     } catch {
       // The download command will settle on its own.
     }
-  }, []);
+  }, [simulated]);
 
   const retryLoad = useCallback(() => {
     setLoadAttempt((current) => current + 1);

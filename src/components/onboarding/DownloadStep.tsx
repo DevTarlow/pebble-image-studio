@@ -13,16 +13,22 @@ import {
   STEP_DESCRIPTION,
   STEP_TITLE,
 } from "../../lib/ui";
-import { completeOnboarding, type WorkspaceSnapshot } from "../../lib/workspace";
+import {
+  completeOnboarding,
+  setModelDownloadSimulated,
+  type WorkspaceSnapshot,
+} from "../../lib/workspace";
 import { InlineError } from "../InlineError";
 import { ModelPackProgress } from "../ModelPackProgress";
 
 export function DownloadStep({
   setup,
+  simulated = false,
   onBack,
   onFinished,
 }: {
   setup: WorkspaceSnapshot;
+  simulated?: boolean;
   onBack: () => void;
   onFinished: (setup: WorkspaceSnapshot) => void;
 }) {
@@ -41,7 +47,7 @@ export function DownloadStep({
     startDownload,
     cancelDownload,
     retryLoad,
-  } = useModelInstall(setup.modelsPath);
+  } = useModelInstall(setup.modelsPath, simulated);
 
   async function finishSetup() {
     if (finishing || downloading) {
@@ -84,6 +90,7 @@ export function DownloadStep({
         },
       );
       const completed = await completeOnboarding();
+      setModelDownloadSimulated(false);
       setFinishing(false);
       setSmokeStage(null);
       onFinished(completed);
@@ -113,6 +120,13 @@ export function DownloadStep({
       <p className="mt-4 break-all text-xs leading-5 text-slate-500">
         Saving to {setup.modelsPath}
       </p>
+
+      {simulated && (
+        <p className="mt-3 rounded-2xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2.5 text-xs leading-5 text-amber-950">
+          Dev reset mode: model downloads are simulated here so you don&rsquo;t
+          have to re-download anything. Existing model files are untouched.
+        </p>
+      )}
 
       {loadFailure !== null && (
         <InlineError failure={loadFailure} onRetry={retryLoad} />

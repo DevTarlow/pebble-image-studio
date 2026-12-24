@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { describeCommandFailure } from "./errors";
 import { formatBytes, formatEta, formatSpeed, progressPercent } from "./format";
+import { toSimulatedModelPlan, type ModelPlan } from "./models";
 import {
   emptyPromptHistoryPrefs,
   promptHasPhrase,
@@ -134,5 +135,62 @@ describe("prompt helpers", () => {
         dismissed: { "new prompt": Date.parse("2026-01-03T10:00:00Z") },
       }),
     ).toEqual(["Old prompt"]);
+  });
+});
+
+describe("simulated model plan", () => {
+  it("resets every file to missing and zero bytes without mutating the source plan", () => {
+    const original: ModelPlan = {
+      modelsDir: "/models",
+      legacyFiles: ["old.gguf"],
+      allReady: true,
+      files: [
+        {
+          id: "turbo",
+          role: "turbo",
+          label: "Turbo",
+          fileName: "turbo.gguf",
+          sizeBytes: 1000,
+          status: "ready",
+          availableBytes: 1000,
+        },
+        {
+          id: "vae",
+          role: "vae",
+          label: "VAE",
+          fileName: "vae.safetensors",
+          sizeBytes: 500,
+          status: "unverified",
+          availableBytes: 500,
+        },
+      ],
+    };
+
+    const simulated = toSimulatedModelPlan(original);
+    expect(simulated.allReady).toBe(false);
+    expect(simulated.modelsDir).toBe("/models");
+    expect(simulated.legacyFiles).toEqual(["old.gguf"]);
+    expect(simulated.files).toEqual([
+      {
+        id: "turbo",
+        role: "turbo",
+        label: "Turbo",
+        fileName: "turbo.gguf",
+        sizeBytes: 1000,
+        status: "missing",
+        availableBytes: 0,
+      },
+      {
+        id: "vae",
+        role: "vae",
+        label: "VAE",
+        fileName: "vae.safetensors",
+        sizeBytes: 500,
+        status: "missing",
+        availableBytes: 0,
+      },
+    ]);
+    expect(original.allReady).toBe(true);
+    expect(original.files[0]?.status).toBe("ready");
   });
 });

@@ -25,9 +25,12 @@ import {
   type MemoryStatus,
 } from "../lib/hardware";
 import {
+  clearClientPreferences,
   deleteBin,
   listBins,
   renameBin,
+  resetApp,
+  setModelDownloadSimulated,
   type Bin,
   type WorkspaceSnapshot,
 } from "../lib/workspace";
@@ -522,11 +525,15 @@ function AdvancedSettingsForm({
   profile,
   locked,
   onSaved,
+  onResetApp,
+  onResetBusyChange,
 }: {
   initial: AdvancedSettings;
   profile: HardwareProfile;
   locked: boolean;
   onSaved: (settings: AdvancedSettings) => void;
+  onResetApp: (snapshot: WorkspaceSnapshot) => void;
+  onResetBusyChange: (busy: boolean) => void;
 }) {
   const defaultCap = bytesToGiB(profile.maxVramBytes);
   const [overrideVram, setOverrideVram] = useState(initial.vramCapGib !== null);
@@ -539,6 +546,9 @@ function AdvancedSettingsForm({
   const [saved, setSaved] = useState(false);
   const savedTimer = useRef<number | null>(null);
   const [saveFailure, setSaveFailure] = useState<CommandFailure | null>(null);
+  const [confirmResetApp, setConfirmResetApp] = useState(false);
+  const [resettingApp, setResettingApp] = useState(false);
+  const [resetFailure, setResetFailure] = useState<CommandFailure | null>(null);
 
   useEffect(() => {
     return () => {
@@ -639,6 +649,26 @@ function AdvancedSettingsForm({
     setSaveFailure(null);
     setTestStatus("idle");
     setTestFailure(null);
+  }
+
+  async function handleResetApp() {
+    if (locked || saving || resettingApp) {
+      return;
+    }
+    setResettingApp(true);
+    setResetFailure(null);
+    onResetBusyChange(true);
+    try {
+      const snapshot = await resetApp();
+      clearClientPreferences();
+      setModelDownloadSimulated(true);
+      onResetApp(snapshot);
+    } catch (error: unknown) {
+      setResetFailure(describeCommandFailure(error));
+    } finally {
+      setResettingApp(false);
+      onResetBusyChange(false);
+    }
   }
 
   return (
@@ -788,6 +818,68 @@ function AdvancedSettingsForm({
 
       {saveFailure !== null && <InlineError failure={saveFailure} />}
 
+      <section className="border-t border-slate-200/70 pt-6">
+        <h3 className="font-serif text-xl font-medium tracking-tight text-slate-950">
+          Reset app
+        </h3>
+        <p className="mt-1 text-xs leading-5 text-slate-500">
+          Returns Pebble to first-run onboarding as a new user for dev testing.
+          Clears saved workspace selection, advanced overrides, idle timeout,
+          and UI preferences. Your workspace images,{" "}
+          <span className="font-mono">studio.db</span>, and downloaded model
+          files stay untouched on disk, and onboarding simulates the model
+          download step so you don&rsquo;t have to download them again.
+        </p>
+        {confirmResetApp ? (
+          <div className="surface-enter mt-3 rounded-2xl border border-red-200/80 bg-red-50/70 p-3.5">
+            <p className="text-xs font-medium text-red-950">
+              Reset app settings and open onboarding?
+            </p>
+            <p className="mt-1 text-xs leading-5 text-red-900/80">
+              No image or model files will be deleted. The models folder path is
+              kept so simulated onboarding finishes against your existing pack.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                autoFocus
+                disabled={resettingApp}
+                onClick={() => {
+                  setConfirmResetApp(false);
+                  setResetFailure(null);
+                }}
+                className="h-8 rounded-full border border-slate-300/80 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={locked || saving || resettingApp}
+                onClick={() => void handleResetApp()}
+                className="h-8 rounded-full bg-red-700 px-3 text-xs font-medium text-white hover:bg-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-50"
+              >
+                {resettingApp ? "Resetting…" : "Reset and start onboarding"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-3">
+            <button
+              type="button"
+              disabled={locked || saving || resettingApp}
+              onClick={() => {
+                setConfirmResetApp(true);
+                setResetFailure(null);
+              }}
+              className="inline-flex h-9 items-center justify-center rounded-full border border-red-300/80 bg-white/80 px-3.5 text-xs font-medium text-red-700 transition-colors hover:border-red-400 hover:bg-red-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Reset app…
+            </button>
+          </div>
+        )}
+        {resetFailure !== null && <InlineError failure={resetFailure} />}
+      </section>
+
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 pt-5">
         <button
           type="button"
@@ -849,6 +941,8 @@ export function SettingsModal({
 }) {
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
   const [modelsBusy, setModelsBusy] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const settingsBusy = workspaceBusy || modelsBusy || resetBusy;
   const [tab, setTab] = useState<"general" | "advanced">("general");
   const [advancedRevealed, setAdvancedRevealed] = useState(false);
   const [versionClicks, setVersionClicks] = useState(0);
@@ -880,7 +974,7 @@ export function SettingsModal({
   }, []);
 
   function handleTabKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (!advancedRevealed || workspaceBusy || modelsBusy) {
+    if (!advancedRevealed || settingsBusy) {
       return;
     }
     let next: "general" | "advanced" | null = null;
@@ -913,7 +1007,7 @@ export function SettingsModal({
       title="Settings"
       subtitle="Your local studio, stored in folders you control."
       onClose={onClose}
-      onRequestClose={() => !workspaceBusy && !modelsBusy}
+      onRequestClose={() => !settingsBusy}
       width="max-w-2xl"
     >
       <div
@@ -930,7 +1024,7 @@ export function SettingsModal({
           role="tab"
           aria-selected={tab === "general"}
           tabIndex={tab === "general" ? 0 : -1}
-          disabled={workspaceBusy || modelsBusy}
+          disabled={settingsBusy}
           onClick={() => setTab("general")}
           className={`relative px-3.5 py-3 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50 aria-selected:text-slate-950 ${
             tab === "general" ? "tab-item-active" : ""
@@ -946,7 +1040,7 @@ export function SettingsModal({
             role="tab"
             aria-selected={tab === "advanced"}
             tabIndex={tab === "advanced" ? 0 : -1}
-            disabled={workspaceBusy || modelsBusy}
+            disabled={settingsBusy}
             onClick={() => setTab("advanced")}
             className={`surface-enter relative px-3.5 py-3 text-xs font-medium text-slate-500 transition-colors hover:text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-600 disabled:cursor-not-allowed disabled:opacity-50 aria-selected:text-slate-950 ${
               tab === "advanced" ? "tab-item-active" : ""
@@ -1049,6 +1143,10 @@ export function SettingsModal({
                 setAdvanced(normalized);
                 onAdvancedSaved(normalized);
               }}
+              onResetApp={(snapshot) => {
+                onSetupChanged(snapshot);
+              }}
+              onResetBusyChange={setResetBusy}
             />
           )}
         </div>

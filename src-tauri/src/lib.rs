@@ -559,6 +559,38 @@ async fn complete_onboarding(
 }
 
 #[tauri::command]
+async fn reset_app(
+    workspace: State<'_, WorkspaceManager>,
+    sidecar: State<'_, SidecarManager>,
+    generation: State<'_, GenerationGate>,
+    downloads: State<'_, ModelDownloadGate>,
+) -> Result<WorkspaceSnapshot, CommandError> {
+    let Some(_generation_permit) = generation.try_start() else {
+        return Err(CommandError::new(
+            "generationInProgress",
+            "An image is currently being generated.",
+            Some("Wait for it to finish before resetting the app.".to_string()),
+        ));
+    };
+    let Some(_download_permit) = downloads.try_start() else {
+        return Err(CommandError::new(
+            "downloadInProgress",
+            "Models are currently downloading.",
+            Some("Wait for the download to finish before resetting the app.".to_string()),
+        ));
+    };
+
+    let sidecar = sidecar.inner().clone();
+    sidecar.unload_model().await.map_err(CommandError::from)?;
+    sidecar.set_idle_timeout(Duration::from_secs(
+        u64::from(workspace::DEFAULT_IDLE_UNLOAD_MINUTES) * 60,
+    ));
+
+    let workspace = workspace.inner().clone();
+    run_workspace_task(move || workspace.reset_for_onboarding()).await
+}
+
+#[tauri::command]
 async fn generate_image(
     app: AppHandle,
     input: GenerateImageInput,
@@ -1091,6 +1123,7 @@ pub fn run() {
             get_memory_status,
             open_engine_log,
             complete_onboarding,
+            reset_app,
             generate_image,
             cancel_generation,
             unload_model,

@@ -451,7 +451,9 @@ function StudioWorkspace({
           onIdleUnloadMinutesChanged={setIdleUnloadMinutes}
           onSetupChanged={(snapshot) => {
             onSetupChanged(snapshot);
-            void engine.refresh();
+            if (snapshot.onboardingCompleted) {
+              void engine.refresh();
+            }
           }}
         />
       )}
