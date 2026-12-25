@@ -5,7 +5,7 @@
 <h1 align="center">Pebble Image Studio</h1>
 
 > [!WARNING]
-> Pebble Image Studio is in its first beta release (**v0.1.0**), so expect rough edges and active changes. You can download the latest build from the [Releases](https://github.com/DevTarlow/pebble-image-studio/releases) page.
+> Pebble Image Studio is in its first beta release (**v0.1.0**), so expect rough edges and active changes. Currently only **Linux x64** builds (AppImage and `.deb`) are available on the [Releases](https://github.com/DevTarlow/pebble-image-studio/releases) page — the Windows build has not been finished or tested yet.
 
 Pebble Image Studio is a local desktop app for generating and editing images with Qwen-Image 2.1 Turbo. It is built with Tauri v2 (Rust) and Vite + React + TypeScript, and runs a local [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) `sd-server` process for you.
 
@@ -21,7 +21,7 @@ You need:
 
 - An NVIDIA GPU with at least **12 GB of dedicated VRAM** and a working driver.
 - At least **32 GB of system RAM**.
-- Windows 10/11 x64 or Linux x64 with a desktop session.
+- Linux x64 with a desktop session (Windows 10/11 x64 support is planned, but Windows builds have not been finished or tested yet).
 - Enough free disk space for the model pack and download headroom.
 
 Cards with more than 12 GB of VRAM run the same pack. The RAM check leaves room for firmware-reserved memory, so a PC sold as 32 GB should pass even if your OS reports slightly less.
