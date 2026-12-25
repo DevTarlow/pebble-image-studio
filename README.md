@@ -39,6 +39,15 @@ Every install uses the same pinned Qwen-Image 2.1 Turbo pack:
 
 Each file is pinned by repository, revision, size, and SHA-256 hash in `src-tauri/models.json`. The `sd-server` release is pinned too, so any engine, CUDA runtime, or model update has to pass the benchmark and qualification checks again before shipping.
 
+## Sample outputs
+
+Both generated locally on an RTX 3060 12 GB with the pinned Qwen-Image 2.1 Turbo pack (1024×1024, 8 steps):
+
+| Standard text-to-image | Transparent RGBA PNG |
+| :---: | :---: |
+| ![Crab walking on the beach, close-up view with blurry background](docs/screenshots/sample-crab.jpg) | ![Transparent PNG cutout of a goat standing on a rock](docs/screenshots/sample-goat-transparent.png) |
+| *"crab walking on the beach close up view, blurry background"* | *"goat standing on a rock in the desert"* (transparent output) |
+
 ## Features
 
 - First-run onboarding walks through the hardware check, workspace and models folder setup (showing free drive space vs the required pack size before downloading), a resumable SHA-256-verified download (with Pause/Resume support), and a live-reported load-and-generate smoke test before marking the app ready.
