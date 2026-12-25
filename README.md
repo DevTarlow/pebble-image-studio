@@ -11,9 +11,9 @@ Pebble Image Studio is a local desktop app for generating and editing images wit
 
 Everything stays on your PC. Your images are real PNG files in a workspace folder you pick, tracked by a local `studio.db` SQLite database. There are no accounts, cloud uploads, or telemetry. It is a focused v1 build, so the hardware target and model setup are kept tight on purpose.
 
-![Pebble Image Studio gallery showing generated images organized into buckets with the bottom prompt bar](docs/screenshots/gallery.jpg)
+![Pebble Image Studio gallery in dark mode showing generated images, the open View Buckets bar, filters, and the bottom prompt bar](docs/screenshots/gallery.jpg)
 
-![Pebble Image Studio image details modal showing prompt metadata and quick actions](docs/screenshots/image-details.jpg)
+![Pebble Image Studio gallery in light mode showing the Prompt Helpers popover with lighting, framing, and style chips](docs/screenshots/gallery-light-helpers.jpg)
 
 ## Supported hardware
 
@@ -49,6 +49,10 @@ Each file is pinned by repository, revision, size, and SHA-256 hash in `src-taur
 - A collapsible prompt bar that shrinks to a floating chat button when you want more room for the gallery (press `Ctrl+K` / `Cmd+K` or `/` to jump right in, `Esc` to close popovers, clear selection, or collapse drawers). It starts expanded on first launch, remembers your choice and window size/position, saves prompt drafts in local storage, opens automatically when a generation runs or you reuse a prompt, keeps the prompt box editable while generating so you can draft the next prompt, shows color-coded plain-language progress steps with live step-by-step projection previews, pops up a result dialog (with a variation thumbnail strip, quick bucket selector, **Generate again**, and partial-save reporting if a 2×/4× batch stops early) when a generation succeeds or fails, and includes a **Helpers** popover (natural-language detail chips, mode-aware starters, and recent prompts with per-item remove and Clear-all confirmation) plus a Stop button next to Generate. Smooth transitions across drawers, popovers, tabs, dialogs, and gallery browsing respect reduced-motion preferences.
 - Automatic memory management for `sd-server`. It starts lazily on your first generation, keeps the text encoder on the CPU, caps VRAM to keep your desktop usable, shuts down after an idle timeout you can configure in Settings (default five minutes, 1–60 minutes), responds to the Free VRAM pill in the header, and closes when you quit the app.
 - Settings lets you open another existing workspace or create a new empty one, and change the models folder. Opening or creating a workspace leaves the previous folder on disk with its images, buckets, and `studio.db`; nothing is merged or imported. The models folder can point at a new location, where Pebble shows what is missing and can download and verify the pinned pack without moving or deleting the old files. Settings also lets you switch Appearance between **System**, **Light**, and **Dark**, shows live free VRAM and available RAM alongside **Copy diagnostics** and **Open engine log** buttons, opens either folder, lets you rename or delete buckets, and hides Advanced settings for a manual VRAM cap override or a custom local `sd-server` endpoint (details below).
+
+![Pebble Image Studio image details modal in dark mode showing a transparent PNG over the Checker backdrop, prompt metadata, bucket selector, and quick actions](docs/screenshots/image-details.jpg)
+
+![Pebble Image Studio Brush Edit modal in light mode showing the brush/eraser toolbar, size slider, undo/redo controls, and edit instruction input](docs/screenshots/brush-edit.jpg)
 
 ## Measured baseline
 
