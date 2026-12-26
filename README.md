@@ -11,6 +11,12 @@ Pebble Image Studio is a local desktop app for generating and editing images wit
 
 Everything stays on your PC. Your images are real PNG files in a workspace folder you pick, tracked by a local `studio.db` SQLite database. There are no accounts, cloud uploads, or telemetry. It is a focused v1 build, so the hardware target and model setup are kept tight on purpose.
 
+### Demo video
+
+[![Watch the 3-minute Pebble Image Studio demo on YouTube](docs/screenshots/demo-video-thumb.jpg)](https://youtu.be/QAQ38jlmjeQ)
+
+*Recorded live on an RTX 3060 12 GB — real-time text-to-image generation, Brush/Mask Edit with the before/after slider, single-reference editing, project buckets, and one-click Free VRAM.*
+
 ![Pebble Image Studio gallery in dark mode showing generated images, the open View Buckets bar, filters, and the bottom prompt bar](docs/screenshots/gallery.jpg)
 
 ![Pebble Image Studio gallery in light mode showing the Prompt Helpers popover with lighting, framing, and style chips](docs/screenshots/gallery-light-helpers.jpg)
